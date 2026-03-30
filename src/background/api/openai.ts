@@ -1,0 +1,121 @@
+import type { AppSettings } from '../../shared/types';
+import type { SkillType } from '../../shared/types';
+
+export async function callOpenAI(
+  settings: AppSettings,
+  prompt: string,
+  signal?: AbortSignal
+): Promise<string> {
+  const resp = await fetch('https://api.openai.com/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${settings.openaiApiKey}`,
+    },
+    body: JSON.stringify({
+      model: settings.model,
+      max_tokens: 2048,
+      messages: [{ role: 'user', content: prompt }],
+    }),
+    signal: signal ?? AbortSignal.timeout(30_000),
+  });
+
+  if (!resp.ok) {
+    const err = await resp.text();
+    throw new Error(formatOpenAIError(resp.status, err));
+  }
+
+  const data = (await resp.json()) as {
+    choices: Array<{ message: { content: string } }>;
+  };
+  return data.choices[0]?.message.content ?? '';
+}
+
+export async function streamOpenAI(
+  settings: AppSettings,
+  prompt: string,
+  skillType: SkillType,
+  filename: string,
+  signal?: AbortSignal,
+  depth: 'Shallow' | 'Standard' | 'Deep' = 'Standard'
+): Promise<{ inputTokens: number; outputTokens: number }> {
+  const maxTokensByDepth = { Shallow: 4096, Standard: 8192, Deep: 16384 };
+  const resp = await fetch('https://api.openai.com/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${settings.openaiApiKey}`,
+    },
+    body: JSON.stringify({
+      model: settings.model,
+      max_tokens: maxTokensByDepth[depth],
+      stream: true,
+      stream_options: { include_usage: true },
+      messages: [{ role: 'user', content: prompt }],
+    }),
+    signal,
+  });
+
+  if (!resp.ok) {
+    const err = await resp.text();
+    throw new Error(formatOpenAIError(resp.status, err));
+  }
+
+  const reader = resp.body?.getReader();
+  if (!reader) throw new Error('No response body');
+
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let inputTokens = 0;
+  let outputTokens = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        const data = line.slice(6).trim();
+        if (data === '[DONE]') continue;
+
+        try {
+          const event = JSON.parse(data) as {
+            choices: Array<{ delta: { content?: string } }>;
+            usage?: { prompt_tokens: number; completion_tokens: number };
+          };
+
+          // Usage arrives in the final chunk when stream_options.include_usage is set
+          if (event.usage) {
+            inputTokens = event.usage.prompt_tokens;
+            outputTokens = event.usage.completion_tokens;
+          }
+
+          const chunk = event.choices[0]?.delta?.content;
+          if (chunk) {
+            chrome.runtime.sendMessage({
+              type: 'SKILL_STREAM_CHUNK',
+              payload: { skill: skillType, filename, chunk, reset: false },
+            });
+          }
+        } catch {
+          // Skip malformed SSE events
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return { inputTokens, outputTokens };
+}
+
+function formatOpenAIError(status: number, body: string): string {
+  if (status === 401) return 'Invalid OpenAI API key. Check your settings.';
+  if (status === 429) return 'OpenAI rate limit exceeded. Wait a moment and try again.';
+  return `OpenAI API error ${status}: ${body}`;
+}

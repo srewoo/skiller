@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>skiller — Help</title>
+  <style>
+    :root {
+      --bg: #0a0a0a;
+      --card: #141414;
+      --border: #222;
+      --text: #e4e4e7;
+      --muted: #71717a;
+      --accent: #6366f1;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.7;
+      padding: 2rem;
+      max-width: 720px;
+      margin: 0 auto;
+    }
+    h1 { font-size: 1.5rem; margin-bottom: 0.5rem; }
+    h2 { font-size: 1.1rem; margin: 2rem 0 0.75rem; color: var(--accent); }
+    h3 { font-size: 0.95rem; margin: 1.25rem 0 0.5rem; }
+    p, li { font-size: 0.875rem; color: var(--muted); }
+    p { margin-bottom: 0.75rem; }
+    ul, ol { padding-left: 1.25rem; margin-bottom: 1rem; }
+    li { margin-bottom: 0.35rem; }
+    code {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 0.15rem 0.4rem;
+      font-size: 0.8rem;
+      font-family: 'JetBrains Mono', monospace;
+      color: var(--text);
+    }
+    pre {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 1rem;
+      overflow-x: auto;
+      margin-bottom: 1rem;
+    }
+    pre code { background: none; border: none; padding: 0; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.25rem;
+      margin-bottom: 1rem;
+    }
+    .badge {
+      display: inline-block;
+      background: #6366f120;
+      color: var(--accent);
+      border: 1px solid #6366f130;
+      border-radius: 6px;
+      padding: 0.15rem 0.5rem;
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 1rem;
+      font-size: 0.8rem;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 0.5rem 0.75rem;
+      text-align: left;
+    }
+    th { background: var(--card); color: var(--text); font-weight: 600; }
+    td { color: var(--muted); }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .subtitle { color: var(--muted); font-size: 0.9rem; margin-bottom: 2rem; }
+  </style>
+</head>
+<body>
+  <h1>skiller Help Guide</h1>
+  <p class="subtitle">Generate agent-ready QA skill files from Jira stories or any text description.</p>
+
+  <h2>Getting Started</h2>
+  <div class="card">
+    <h3>1. Set up your API key</h3>
+    <p>Click the <span class="badge">Settings</span> icon in the header. Choose your provider (Anthropic or OpenAI), paste your API key, and click <strong>Test Connection</strong> to verify it works.</p>
+
+    <h3>2. Open a Jira story</h3>
+    <p>Navigate to any issue on <code>*.atlassian.net/browse/</code>. skiller automatically detects the story and extracts its details (title, description, acceptance criteria, labels, etc.).</p>
+
+    <h3>3. Or enter any text</h3>
+    <p>Click <strong>Generate from text</strong> on the home screen. Type or paste any description — a feature spec, bug report, API docs, or user flow. No Jira required.</p>
+
+    <h3>4. Analyze and generate</h3>
+    <p>Click <strong>Analyze &amp; Plan</strong>. skiller's AI recommends which skill files to generate and at what depth. Review the plan, toggle skills on/off, adjust depth, then hit <strong>Generate</strong>.</p>
+  </div>
+
+  <h2>Skill File Types</h2>
+  <table>
+    <thead>
+      <tr><th>Skill</th><th>What it does</th><th>When to use</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Test Cases</td><td>Systematic functional test cases based on acceptance criteria</td><td>Always — core coverage</td></tr>
+      <tr><td>Negative Testing</td><td>Invalid inputs, injection attacks, auth bypass attempts</td><td>Features with user input or APIs</td></tr>
+      <tr><td>Edge Cases</td><td>Boundary values, race conditions, Unicode, timezone issues</td><td>Medium/High complexity features</td></tr>
+      <tr><td>LLM Evals</td><td>Quality scoring rubrics for AI-generated outputs</td><td>AI/ML features only</td></tr>
+      <tr><td>Test Datasets</td><td>Valid, invalid, and edge-case data in JSON format</td><td>Data-heavy features</td></tr>
+      <tr><td>Risk Analysis</td><td>STRIDE threat model, risk register, mitigations</td><td>Security-sensitive or complex features</td></tr>
+      <tr><td>Test Plan</td><td>Full test strategy with scope, approach, and execution order</td><td>Epics or multi-service features</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Depth Levels</h2>
+  <table>
+    <thead>
+      <tr><th>Depth</th><th>Test Cases</th><th>Best for</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><span class="badge">Shallow</span></td><td>5-10</td><td>Quick checks, low-complexity features</td></tr>
+      <tr><td><span class="badge">Standard</span></td><td>15-25</td><td>Most features — good balance of coverage and cost</td></tr>
+      <tr><td><span class="badge">Deep</span></td><td>30+</td><td>Critical features, security-sensitive, pre-release</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Using Generated Skill Files</h2>
+  <div class="card">
+    <h3>With Claude Code</h3>
+    <ol>
+      <li>Download the skill file(s) from skiller</li>
+      <li>Place them in <code>.claude/skills/</code> inside your project</li>
+      <li>Open Claude Code in your terminal: <code>claude</code></li>
+      <li>Run: <code>/test-case-generation https://your-app-url.com</code></li>
+    </ol>
+
+    <h3>With Cursor</h3>
+    <ol>
+      <li>Download the skill file(s)</li>
+      <li>Place them in <code>.cursor/skills/</code> inside your project</li>
+      <li>Invoke via Cursor's agent commands</li>
+    </ol>
+
+    <h3>With any AI agent</h3>
+    <p>Copy the skill file content and paste it as context/instructions for your AI coding agent. The structured format works with any agent that accepts markdown instructions.</p>
+  </div>
+
+  <h2>Tips</h2>
+  <ul>
+    <li><strong>Add context</strong> — use the "Additional context" field to tell skiller about your tech stack (e.g., "React frontend, Node.js API, PostgreSQL"). This improves test relevance.</li>
+    <li><strong>Include comments</strong> — Jira comments often contain edge cases and clarifications the description misses.</li>
+    <li><strong>Start with Standard depth</strong> — upgrade to Deep only for critical or security-sensitive features.</li>
+    <li><strong>Run test-plan first</strong> — if you generate multiple skills, execute the test plan skill first to establish strategy.</li>
+    <li><strong>Retry on errors</strong> — if a skill file fails to generate, use the Retry button. skiller auto-retries up to 2 times.</li>
+  </ul>
+
+  <h2>Keyboard Shortcuts</h2>
+  <table>
+    <thead>
+      <tr><th>Key</th><th>Action</th><th>Screen</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>Enter</code> or <code>G</code></td><td>Generate skill files</td><td>Skill Plan Review</td></tr>
+      <tr><td><code>Escape</code></td><td>Go back</td><td>Skill Plan Review</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Troubleshooting</h2>
+  <div class="card">
+    <h3>Story not detected</h3>
+    <p>Make sure you're on a Jira Cloud page (<code>*.atlassian.net/browse/KEY-123</code>). Click "Check current tab" to retry. If it still doesn't work, use "Generate from text" instead.</p>
+
+    <h3>Generation fails</h3>
+    <p>Check your API key in Settings. Make sure you have credits/quota with your provider. Try switching to a different model.</p>
+
+    <h3>Truncated output</h3>
+    <p>If a skill file appears cut off, switch to <strong>Standard</strong> depth or use a model with higher output limits. skiller shows warnings when truncation is detected.</p>
+
+    <h3>Empty acceptance criteria</h3>
+    <p>skiller looks for common AC formats (Given/When/Then, numbered lists, checkboxes). If your Jira description uses a non-standard format, the AC field may be empty — the full description is still passed to the AI.</p>
+  </div>
+
+  <h2>Data &amp; Privacy</h2>
+  <p>Your API key is encrypted and stored locally in your browser. Story data is sent only to your chosen AI provider (Anthropic or OpenAI) for generation. No data is sent to skiller's servers — there are no skiller servers. See the <a href="privacypolicy.html">Privacy Policy</a> for details.</p>
+</body>
+</html>

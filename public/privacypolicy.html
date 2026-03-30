@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>skiller — Privacy Policy</title>
+  <style>
+    :root {
+      --bg: #0a0a0a;
+      --card: #141414;
+      --border: #222;
+      --text: #e4e4e7;
+      --muted: #71717a;
+      --accent: #6366f1;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.7;
+      padding: 2rem;
+      max-width: 720px;
+      margin: 0 auto;
+    }
+    h1 { font-size: 1.5rem; margin-bottom: 0.25rem; }
+    h2 { font-size: 1.1rem; margin: 2rem 0 0.75rem; color: var(--accent); }
+    p, li { font-size: 0.875rem; color: var(--muted); }
+    p { margin-bottom: 0.75rem; }
+    ul { padding-left: 1.25rem; margin-bottom: 1rem; }
+    li { margin-bottom: 0.35rem; }
+    .subtitle { color: var(--muted); font-size: 0.85rem; margin-bottom: 2rem; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.25rem;
+      margin-bottom: 1rem;
+    }
+    strong { color: var(--text); }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 1rem;
+      font-size: 0.8rem;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 0.5rem 0.75rem;
+      text-align: left;
+    }
+    th { background: var(--card); color: var(--text); font-weight: 600; }
+    td { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <h1>Privacy Policy</h1>
+  <p class="subtitle">skiller Chrome Extension — Last updated: March 2026</p>
+
+  <h2>Summary</h2>
+  <div class="card">
+    <p><strong>skiller does not collect, store, or transmit any of your data to its own servers.</strong> There are no skiller servers. All processing happens locally in your browser or via direct API calls to your chosen AI provider.</p>
+  </div>
+
+  <h2>What data does skiller access?</h2>
+  <table>
+    <thead>
+      <tr><th>Data</th><th>Purpose</th><th>Stored where</th><th>Shared with</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Jira issue content (title, description, labels, comments)</td>
+        <td>Extracted from the current Jira page to generate QA skill files</td>
+        <td>Browser memory only (not persisted beyond the session, except history)</td>
+        <td>Your AI provider (Anthropic or OpenAI) when you click "Generate"</td>
+      </tr>
+      <tr>
+        <td>API keys (Anthropic or OpenAI)</td>
+        <td>Authenticate with your AI provider to generate skill files</td>
+        <td>Encrypted in chrome.storage.local (AES-256-GCM)</td>
+        <td>Your AI provider only, via HTTPS</td>
+      </tr>
+      <tr>
+        <td>Generated skill files</td>
+        <td>Displayed in the extension and available for download</td>
+        <td>Browser memory; last 20 in chrome.storage.local (history)</td>
+        <td>Nobody — stays in your browser</td>
+      </tr>
+      <tr>
+        <td>Extension settings (model, theme, depth preferences)</td>
+        <td>Remember your preferences</td>
+        <td>chrome.storage.local</td>
+        <td>Nobody</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>What data does skiller NOT access?</h2>
+  <ul>
+    <li>Your Jira credentials or session tokens</li>
+    <li>Other browser tabs or browsing history</li>
+    <li>Files on your computer</li>
+    <li>Your identity, email, or personal information</li>
+    <li>Any data from non-Jira websites</li>
+  </ul>
+
+  <h2>Third-party services</h2>
+  <p>skiller sends data to <strong>one</strong> third party: the AI provider you choose in Settings.</p>
+  <ul>
+    <li><strong>Anthropic</strong> — if you select Anthropic as your provider, your Jira story content is sent to <code>api.anthropic.com</code> to generate skill files. See <a href="https://www.anthropic.com/privacy" target="_blank" rel="noopener">Anthropic's Privacy Policy</a>.</li>
+    <li><strong>OpenAI</strong> — if you select OpenAI, content is sent to <code>api.openai.com</code>. See <a href="https://openai.com/policies/privacy-policy" target="_blank" rel="noopener">OpenAI's Privacy Policy</a>.</li>
+  </ul>
+  <p>Both providers receive only the data necessary to generate skill files: the story/text content you provide and your API key for authentication. skiller does not send analytics, telemetry, or tracking data to any service.</p>
+
+  <h2>Permissions explained</h2>
+  <table>
+    <thead>
+      <tr><th>Permission</th><th>Why it's needed</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>activeTab</code></td>
+        <td>Read the current Jira page to extract story details when you click the extension</td>
+      </tr>
+      <tr>
+        <td><code>storage</code></td>
+        <td>Save your settings, API keys (encrypted), and generation history locally</td>
+      </tr>
+      <tr>
+        <td><code>sidePanel</code></td>
+        <td>Display the skiller interface as a Chrome side panel</td>
+      </tr>
+      <tr>
+        <td><code>scripting</code></td>
+        <td>Inject the content script into Jira pages to extract story data</td>
+      </tr>
+      <tr>
+        <td><code>host_permissions: *.atlassian.net</code></td>
+        <td>Access Jira Cloud pages and REST API for story extraction</td>
+      </tr>
+      <tr>
+        <td><code>host_permissions: api.anthropic.com, api.openai.com</code></td>
+        <td>Make API calls to your chosen AI provider for skill file generation</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>Data retention</h2>
+  <ul>
+    <li><strong>API keys</strong> — stored until you clear them in Settings or uninstall the extension</li>
+    <li><strong>Generation history</strong> — last 20 entries stored locally; cleared via the History screen or on uninstall</li>
+    <li><strong>Session data</strong> — Jira story data from the current session is not persisted after you close the side panel</li>
+  </ul>
+
+  <h2>Security</h2>
+  <ul>
+    <li>API keys are encrypted using AES-256-GCM before storage</li>
+    <li>All API calls use HTTPS</li>
+    <li>No data leaves your browser except API calls to your chosen provider</li>
+    <li>The extension has no backend server, database, or analytics</li>
+  </ul>
+
+  <h2>Your rights</h2>
+  <p>Since all data is stored locally in your browser, you have full control:</p>
+  <ul>
+    <li><strong>View</strong> — check Settings to see stored API keys and preferences</li>
+    <li><strong>Delete</strong> — clear history, remove API keys, or uninstall the extension to remove all data</li>
+    <li><strong>Export</strong> — download generated skill files at any time</li>
+  </ul>
+
+  <h2>Changes to this policy</h2>
+  <p>If this policy changes, the update will be included in the extension update. The "Last updated" date at the top will reflect the change.</p>
+
+  <h2>Contact</h2>
+  <p>Questions about privacy? Open an issue on the project's GitHub repository or contact the developer directly.</p>
+</body>
+</html>
