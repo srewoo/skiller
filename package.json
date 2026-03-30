@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "zip": "npm run build && cd dist && zip -r ../skiller-$(node -p \"require('../package.json').version\")-webstore.zip . && cd .. && echo \"Created skiller-$(node -p \"require('./package.json').version\")-webstore.zip\""
   },
   "dependencies": {
     "clsx": "^2.1.1",
