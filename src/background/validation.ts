@@ -1,57 +1,373 @@
+import type { SkillType } from '../shared/types';
+
 export interface ValidationResult {
   valid: boolean;
+  score: number;
+  issues: string[];
+  details: {
+    stepCount: number;
+    contextLength: number;
+    totalLength: number;
+    issuesCount: number;
+  };
   warnings: string[];
 }
 
-const REQUIRED_FRONTMATTER_FIELDS = ['name', 'description', 'depth'];
-const REQUIRED_SECTIONS = ['## '];  // At least one markdown heading
+// ── Section definitions ──────────────────────────────────────────────────────
+
+const REQUIRED_FRONTMATTER = ['name:', 'description:', 'allowed-tools:'];
+const RECOMMENDED_FRONTMATTER = ['generated:', 'category:', 'depth:', 'argument-hint:'];
+
+interface SectionDef {
+  key: string;
+  aliases: string[];
+  penalty: number;
+}
+
+const REQUIRED_SECTIONS: SectionDef[] = [
+  { key: '## purpose', aliases: ['## purpose'], penalty: 0.5 },
+  { key: '## context', aliases: ['## context', '## story context'], penalty: 0.5 },
+  { key: '## your task', aliases: ['## your task', '## task', '## role'], penalty: 0.3 },
+  { key: '## steps', aliases: ['## steps'], penalty: 0.5 },
+  { key: '## output format', aliases: ['## output format', '## report format', '## test case format', '## eval case format', '## dataset format', '## plan format', '## risk register format'], penalty: 0.5 },
+  { key: '## exit behaviour', aliases: ['## exit behaviour', '## exit behavior'], penalty: 0.3 },
+];
+
+const RECOMMENDED_SECTIONS = ['## input format', '## quality criteria', '## edge cases'];
+
+const GENERIC_MARKERS = [
+  '<fill in>', '<todo>', '<add details>', 'lorem ipsum', '<placeholder>',
+  '<insert ', '<your ', '<describe ', '<add ',
+];
+
+const VAGUE_PHRASES = ['as needed', 'if applicable', 'as appropriate', 'etc.', 'and so on', 'various'];
+
+// ── Category-specific checks ─────────────────────────────────────────────────
+
+type CategoryChecker = (content: string, lower: string, issues: string[]) => number;
+
+const CATEGORY_CHECKS: Record<string, CategoryChecker> = {
+  testing: (content, lower, issues) => {
+    let penalty = 0;
+    if (!/TC-\d{3}|test case|test cases/i.test(content)) {
+      issues.push('testing:no_test_case_format');
+      penalty += 0.5;
+    }
+    if (!/PASS|FAIL|BLOCKED|SKIP/i.test(content)) {
+      issues.push('testing:no_pass_fail_criteria');
+      penalty += 0.5;
+    }
+    if (!(lower.includes('positive') && /negative|edge|boundary|error/.test(lower))) {
+      issues.push('testing:missing_positive_negative_coverage');
+      penalty += 0.3;
+    }
+    return penalty;
+  },
+
+  evaluation: (content, _lower, issues) => {
+    let penalty = 0;
+    if (!/rubric|dimension|scoring|score.*\d.*10|\d.*\/.*10/i.test(content)) {
+      issues.push('eval:no_scoring_rubric');
+      penalty += 0.5;
+    }
+    if (!/EVAL-\d{3}/i.test(content)) {
+      issues.push('eval:no_eval_case_format');
+      penalty += 0.3;
+    }
+    return penalty;
+  },
+
+  analysis: (_content, _lower, issues) => {
+    let penalty = 0;
+    if (!/framework|matrix|register|STRIDE|RISK-|severity|likelihood/i.test(_content)) {
+      issues.push('analysis:no_framework');
+      penalty += 0.3;
+    }
+    return penalty;
+  },
+
+  security: (_content, _lower, issues) => {
+    let penalty = 0;
+    if (!/OWASP|STRIDE|injection|XSS|CSRF|auth|privilege/i.test(_content)) {
+      issues.push('security:no_threat_categories');
+      penalty += 0.3;
+    }
+    return penalty;
+  },
+
+  data: (_content, _lower, issues) => {
+    let penalty = 0;
+    if (!/schema|field|column|JSON|CSV|format.*example/i.test(_content)) {
+      issues.push('data:no_schema_examples');
+      penalty += 0.3;
+    }
+    return penalty;
+  },
+
+  'api-contract': (content, _lower, issues) => {
+    let penalty = 0;
+    if (!/CT-\d{3}/i.test(content)) {
+      issues.push('api-contract:no_ct_format');
+      penalty += 0.5;
+    }
+    if (!/GET|POST|PUT|PATCH|DELETE/i.test(content)) {
+      issues.push('api-contract:no_http_methods');
+      penalty += 0.5;
+    }
+    if (!/[2-5]\d{2}|status.code|status code/i.test(content)) {
+      issues.push('api-contract:no_status_codes');
+      penalty += 0.3;
+    }
+    if (!/schema|request.*body|response.*body|payload/i.test(content)) {
+      issues.push('api-contract:no_schema_references');
+      penalty += 0.3;
+    }
+    return penalty;
+  },
+
+  integration: (content, _lower, issues) => {
+    let penalty = 0;
+    if (!/IT-\d{3}/i.test(content)) {
+      issues.push('integration:no_it_format');
+      penalty += 0.5;
+    }
+    if (!/setup|teardown|cleanup/i.test(content)) {
+      issues.push('integration:no_setup_teardown');
+      penalty += 0.5;
+    }
+    if (!/database|redis|kafka|queue|http.*client|external.*api|dependency/i.test(content)) {
+      issues.push('integration:no_dependency_references');
+      penalty += 0.3;
+    }
+    return penalty;
+  },
+
+  'code-review': (content, _lower, issues) => {
+    let penalty = 0;
+    if (!/CR-\d{3}/i.test(content)) {
+      issues.push('code-review:no_cr_format');
+      penalty += 0.5;
+    }
+    if (!/Critical|High|Medium|Low/i.test(content)) {
+      issues.push('code-review:no_severity_levels');
+      penalty += 0.5;
+    }
+    if (!/\w+\.\w+:\d+|file.*line|File:line/i.test(content)) {
+      issues.push('code-review:no_file_references');
+      penalty += 0.3;
+    }
+    return penalty;
+  },
+};
+
+// Map SkillType to category for category-specific checks
+const SKILL_CATEGORY: Record<SkillType, string> = {
+  'test-case-generation': 'testing',
+  'negative-testing': 'testing',
+  'edge-case-discovery': 'testing',
+  'eval-generation': 'evaluation',
+  'dataset-generation': 'data',
+  'risk-analysis': 'analysis',
+  'test-plan': 'other',
+  'api-contract-testing': 'api-contract',
+  'integration-testing': 'integration',
+  'code-review': 'code-review',
+  'regression-testing': 'testing',
+};
+
+// ── Main validator ───────────────────────────────────────────────────────────
 
 /**
- * Validates a generated SKILL.md file for completeness and structure.
- * Returns warnings (not blocking errors) so the user can see and fix issues.
+ * Validates a generated SKILL.md file with rich scoring (0–10).
+ * Ported from generate-skills.sh's validate_skill function.
  */
-export function validateSkillFile(content: string): ValidationResult {
+export function validateSkillFile(content: string, skillType?: SkillType): ValidationResult {
+  let score = 10.0;
+  const issues: string[] = [];
   const warnings: string[] = [];
+  let stepCount = 0;
+  let contextLength = 0;
 
-  // 1. Check minimum length — a valid skill file should have substantial content
-  if (content.length < 200) {
-    warnings.push('File appears truncated — content is unusually short.');
-  }
+  const lower = content.toLowerCase();
 
-  // 2. Check frontmatter exists and has required fields
-  const fmMatch = content.match(/^---\n([\s\S]*?)\n---/);
-  if (!fmMatch) {
+  // ── 1. Frontmatter (2 pts) ──────────────────────────────────────────────
+
+  if (!content.trimStart().startsWith('---')) {
+    issues.push('missing_frontmatter');
+    score -= 2;
     warnings.push('Missing YAML frontmatter (---) at the start of the file.');
   } else {
-    const frontmatter = fmMatch[1];
-    for (const field of REQUIRED_FRONTMATTER_FIELDS) {
-      if (!frontmatter.includes(`${field}:`)) {
-        warnings.push(`Missing frontmatter field: ${field}`);
+    const fmMatch = content.match(/^---\s*\n([\s\S]*?)\n---/);
+    if (!fmMatch) {
+      issues.push('malformed_frontmatter');
+      score -= 1.5;
+      warnings.push('Malformed YAML frontmatter — could not parse.');
+    } else {
+      const fm = fmMatch[1];
+      for (const field of REQUIRED_FRONTMATTER) {
+        if (!fm.includes(field)) {
+          issues.push(`frontmatter_missing_${field.replace(':', '')}`);
+          score -= 0.5;
+          warnings.push(`Missing frontmatter field: ${field.replace(':', '')}`);
+        }
+      }
+      for (const field of RECOMMENDED_FRONTMATTER) {
+        if (!fm.includes(field)) {
+          issues.push(`frontmatter_recommended_${field.replace(':', '')}`);
+          score -= 0.2;
+        }
       }
     }
   }
 
-  // 3. Check for at least one markdown heading (## section)
-  if (!REQUIRED_SECTIONS.some((s) => content.includes(s))) {
-    warnings.push('No markdown sections found — file may be malformed.');
+  // ── 2. Required sections (3 pts) ────────────────────────────────────────
+
+  for (const sec of REQUIRED_SECTIONS) {
+    if (!sec.aliases.some((a) => lower.includes(a))) {
+      issues.push(`missing_section:${sec.key}`);
+      score -= sec.penalty;
+      warnings.push(`Missing section: ${sec.key}`);
+    }
   }
 
-  // 4. Check for truncation indicators
+  for (const sec of RECOMMENDED_SECTIONS) {
+    if (!lower.includes(sec)) {
+      issues.push(`missing_recommended:${sec}`);
+      score -= 0.3;
+    }
+  }
+
+  // ── 3. Step quality (2 pts) ─────────────────────────────────────────────
+
+  const stepMatches = content.match(/### \d+\.\s*[^\n]+([\s\S]*?)(?=### \d+\.|## [A-Z]|$)/g);
+  stepCount = stepMatches?.length ?? 0;
+
+  if (stepCount < 2) {
+    issues.push('too_few_steps_critical');
+    score -= 1.5;
+  } else if (stepCount < 3) {
+    issues.push('too_few_steps');
+    score -= 0.5;
+  }
+
+  if (stepMatches && stepCount > 0) {
+    let shallowSteps = 0;
+    for (const stepBlock of stepMatches) {
+      const lines = stepBlock
+        .split('\n')
+        .filter((l) => l.trim() && !l.trim().startsWith('#'));
+      if (lines.length < 2) shallowSteps++;
+    }
+    const ratio = shallowSteps / stepCount;
+    if (ratio > 0.5) {
+      issues.push(`shallow_steps:${shallowSteps}/${stepCount}`);
+      score -= 1;
+    } else if (ratio > 0.25) {
+      issues.push(`some_shallow_steps:${shallowSteps}/${stepCount}`);
+      score -= 0.5;
+    }
+  }
+
+  // ── 4. Context depth (1.5 pts) ──────────────────────────────────────────
+
+  const contextMatch = lower.match(/## (?:context|story context)\s*\n([\s\S]*?)(?=\n## )/);
+  if (contextMatch) {
+    contextLength = contextMatch[1].trim().length;
+    if (contextLength < 200) {
+      issues.push('context_too_shallow');
+      score -= 1.5;
+    } else if (contextLength < 500) {
+      issues.push('context_could_be_deeper');
+      score -= 0.5;
+    }
+  } else {
+    contextLength = 0;
+  }
+
+  // ── 5. Output format has examples (1 pt) ────────────────────────────────
+
+  const outputMatch = lower.match(/## (?:output format|report format|test case format|eval case format|dataset format|plan format|risk register format)\s*\n([\s\S]*?)(?=\n## |$)/);
+  let hasOutputExample = false;
+  if (outputMatch) {
+    const out = outputMatch[1];
+    if (out.includes('```') || /\n {4}\S/.test(out)) hasOutputExample = true;
+    // Check for structured IDs like TC-001, EVAL-001, RISK-001
+    if (/[A-Z]+-\d{3}/.test(outputMatch[1])) hasOutputExample = true;
+  }
+  if (!hasOutputExample) {
+    issues.push('output_format_no_example');
+    score -= 1;
+  }
+
+  // ── 6. Total length / substance (1 pt) ──────────────────────────────────
+
+  const totalLength = content.length;
+  if (totalLength < 1500) {
+    issues.push('critically_short');
+    score -= 1;
+    warnings.push('File appears truncated — content is unusually short.');
+  } else if (totalLength < 2500) {
+    issues.push('too_short');
+    score -= 0.5;
+  } else if (totalLength < 3500) {
+    issues.push('possibly_shallow');
+    score -= 0.2;
+  }
+
+  // ── 7. Placeholders / generic fluff (0.5 pts) ──────────────────────────
+
+  for (const marker of GENERIC_MARKERS) {
+    if (lower.includes(marker)) {
+      issues.push(`has_placeholder:${marker}`);
+      score -= 0.3;
+    }
+  }
+
+  const vagueCount = VAGUE_PHRASES.filter((v) => lower.includes(v)).length;
+  if (vagueCount > 5) {
+    issues.push(`too_many_vague_phrases:${vagueCount}`);
+    score -= 0.5;
+  }
+
+  // ── 8. Category-specific checks ─────────────────────────────────────────
+
+  if (skillType) {
+    const category = SKILL_CATEGORY[skillType];
+    const checker = CATEGORY_CHECKS[category];
+    if (checker) {
+      score -= checker(content, lower, issues);
+    }
+  }
+
+  // ── 9. Truncation / unclosed code blocks ────────────────────────────────
+
   if (content.endsWith('...') || content.endsWith('…')) {
     warnings.push('File appears to end with ellipsis — likely truncated by token limit.');
+    issues.push('truncated_ellipsis');
+    score -= 0.5;
   }
 
-  // 5. Check that the file has an exit/report section (most skill types should)
-  const hasExit = /##\s*(exit|report)/i.test(content);
-  if (!hasExit && content.length > 500) {
-    warnings.push('Missing "Exit Behaviour" or "Report" section — agent may not know how to report results.');
-  }
-
-  // 6. Check for incomplete code blocks
   const codeBlockOpens = (content.match(/```/g) ?? []).length;
   if (codeBlockOpens % 2 !== 0) {
     warnings.push('Unclosed code block detected — file likely truncated mid-content.');
+    issues.push('unclosed_code_block');
+    score -= 0.5;
   }
 
-  return { valid: warnings.length === 0, warnings };
+  // ── Final score ─────────────────────────────────────────────────────────
+
+  score = Math.max(0, Math.min(10, Math.round(score * 10) / 10));
+
+  return {
+    valid: score >= 7,
+    score,
+    issues,
+    details: {
+      stepCount,
+      contextLength,
+      totalLength,
+      issuesCount: issues.length,
+    },
+    warnings,
+  };
 }

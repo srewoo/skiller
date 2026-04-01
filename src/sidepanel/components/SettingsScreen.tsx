@@ -3,6 +3,7 @@ import type { AppSettings, ThemeMode } from '../../shared/types';
 import {
   ANTHROPIC_MODELS,
   OPENAI_MODELS,
+  GEMINI_MODELS,
   DEPTH_DESCRIPTIONS,
 } from '../../shared/constants';
 import { cn } from '../lib/utils';
@@ -20,12 +21,22 @@ export default function SettingsScreen({
 }: SettingsScreenProps) {
   const [form, setForm] = useState<AppSettings>({ ...settings });
   const [showKey, setShowKey] = useState(false);
+  const [showGithubPat, setShowGithubPat] = useState(false);
+  const [showGitlabPat, setShowGitlabPat] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [testingApi, setTestingApi] = useState(false);
   const [testResult, setTestResult] = useState<'success' | 'error' | null>(null);
+  const [testingGithub, setTestingGithub] = useState(false);
+  const [githubResult, setGithubResult] = useState<{ ok: boolean; user?: string } | null>(null);
+  const [testingGitlab, setTestingGitlab] = useState(false);
+  const [gitlabResult, setGitlabResult] = useState<{ ok: boolean; user?: string } | null>(null);
 
-  const models = form.provider === 'anthropic' ? ANTHROPIC_MODELS : OPENAI_MODELS;
+  const models = form.provider === 'anthropic'
+    ? ANTHROPIC_MODELS
+    : form.provider === 'gemini'
+      ? GEMINI_MODELS
+      : OPENAI_MODELS;
 
   const handleSave = async () => {
     setSaving(true);
@@ -38,8 +49,14 @@ export default function SettingsScreen({
     }
   };
 
+  const getActiveKey = (): string => {
+    if (form.provider === 'anthropic') return form.anthropicApiKey;
+    if (form.provider === 'gemini') return form.geminiApiKey;
+    return form.openaiApiKey;
+  };
+
   const handleTestApi = async () => {
-    const activeKey = form.provider === 'anthropic' ? form.anthropicApiKey : form.openaiApiKey;
+    const activeKey = getActiveKey();
     if (!activeKey) return;
     setTestingApi(true);
     setTestResult(null);
@@ -60,6 +77,18 @@ export default function SettingsScreen({
             messages: [{ role: 'user', content: 'Hi' }],
           }),
         });
+      } else if (form.provider === 'gemini') {
+        resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${form.model}:generateContent?key=${form.geminiApiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: 'Hi' }] }],
+              generationConfig: { maxOutputTokens: 10 },
+            }),
+          }
+        );
       } else {
         resp = await fetch('https://api.openai.com/v1/chat/completions', {
           method: 'POST',
@@ -83,6 +112,64 @@ export default function SettingsScreen({
     }
   };
 
+  const handleTestGithub = async () => {
+    if (!form.githubPat) return;
+    setTestingGithub(true);
+    setGithubResult(null);
+    try {
+      const resp = await fetch('https://api.github.com/user', {
+        headers: { Authorization: `Bearer ${form.githubPat}`, Accept: 'application/vnd.github+json' },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (resp.ok) {
+        const data = await resp.json() as { login?: string };
+        setGithubResult({ ok: true, user: data.login });
+      } else {
+        setGithubResult({ ok: false });
+      }
+    } catch {
+      setGithubResult({ ok: false });
+    } finally {
+      setTestingGithub(false);
+    }
+  };
+
+  const handleTestGitlab = async () => {
+    if (!form.gitlabPat) return;
+    setTestingGitlab(true);
+    setGitlabResult(null);
+    try {
+      const resp = await fetch('https://gitlab.com/api/v4/user', {
+        headers: { 'PRIVATE-TOKEN': form.gitlabPat },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (resp.ok) {
+        const data = await resp.json() as { username?: string };
+        setGitlabResult({ ok: true, user: data.username });
+      } else {
+        setGitlabResult({ ok: false });
+      }
+    } catch {
+      setGitlabResult({ ok: false });
+    } finally {
+      setTestingGitlab(false);
+    }
+  };
+
+  const keyPlaceholder = form.provider === 'anthropic'
+    ? 'sk-ant-api03-...'
+    : form.provider === 'gemini'
+      ? 'AIza...'
+      : 'sk-proj-...';
+
+  const keyLabel = form.provider === 'anthropic'
+    ? 'Anthropic API Key'
+    : form.provider === 'gemini'
+      ? 'Gemini API Key'
+      : 'OpenAI API Key';
+
+  const activeKeyValue = getActiveKey();
+
   return (
     <div className="flex flex-col gap-0 animate-slide-up pb-6">
       {/* Section: Theme */}
@@ -98,7 +185,11 @@ export default function SettingsScreen({
         <ProviderToggle
           value={form.provider}
           onChange={(p) => {
-            const newModels = p === 'anthropic' ? ANTHROPIC_MODELS : OPENAI_MODELS;
+            const newModels = p === 'anthropic'
+              ? ANTHROPIC_MODELS
+              : p === 'gemini'
+                ? GEMINI_MODELS
+                : OPENAI_MODELS;
             setForm({ ...form, provider: p, model: newModels[0].value });
             setTestResult(null);
           }}
@@ -106,23 +197,18 @@ export default function SettingsScreen({
       </Section>
 
       {/* Section: API Key */}
-      <Section title={form.provider === 'anthropic' ? 'Anthropic API Key' : 'OpenAI API Key'}>
+      <Section title={keyLabel}>
         <div className="relative">
           <input
             type={showKey ? 'text' : 'password'}
-            value={form.provider === 'anthropic' ? form.anthropicApiKey : form.openaiApiKey}
+            value={activeKeyValue}
             onChange={(e) => {
               const val = e.target.value;
-              setForm(form.provider === 'anthropic'
-                ? { ...form, anthropicApiKey: val }
-                : { ...form, openaiApiKey: val }
-              );
+              if (form.provider === 'anthropic') setForm({ ...form, anthropicApiKey: val });
+              else if (form.provider === 'gemini') setForm({ ...form, geminiApiKey: val });
+              else setForm({ ...form, openaiApiKey: val });
             }}
-            placeholder={
-              form.provider === 'anthropic'
-                ? 'sk-ant-api03-...'
-                : 'sk-proj-...'
-            }
+            placeholder={keyPlaceholder}
             className="pr-16"
           />
           <button
@@ -136,7 +222,7 @@ export default function SettingsScreen({
         <div className="flex items-center gap-2 mt-1.5">
           <button
             onClick={handleTestApi}
-            disabled={!(form.provider === 'anthropic' ? form.anthropicApiKey : form.openaiApiKey) || testingApi}
+            disabled={!activeKeyValue || testingApi}
             className="text-[10px] px-2.5 py-1 rounded border border-theme text-theme-muted hover:text-theme-primary hover:border-theme-hover disabled:opacity-40 transition-colors flex items-center gap-1.5"
           >
             {testingApi && (
@@ -169,6 +255,96 @@ export default function SettingsScreen({
             </option>
           ))}
         </select>
+      </Section>
+
+      {/* Section: GitHub PAT */}
+      <Section title="GitHub Personal Access Token">
+        <div className="relative">
+          <input
+            type={showGithubPat ? 'text' : 'password'}
+            value={form.githubPat}
+            onChange={(e) => {
+              setForm({ ...form, githubPat: e.target.value });
+              setGithubResult(null);
+            }}
+            placeholder="ghp_..."
+            className="pr-16"
+          />
+          <button
+            onClick={() => setShowGithubPat(!showGithubPat)}
+            className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-theme-muted hover:text-theme-secondary transition-colors"
+          >
+            {showGithubPat ? 'Hide' : 'Show'}
+          </button>
+        </div>
+        <div className="flex items-center gap-2 mt-1.5">
+          <button
+            onClick={handleTestGithub}
+            disabled={!form.githubPat || testingGithub}
+            className="text-[10px] px-2.5 py-1 rounded border border-theme text-theme-muted hover:text-theme-primary hover:border-theme-hover disabled:opacity-40 transition-colors flex items-center gap-1.5"
+          >
+            {testingGithub && (
+              <div className="w-2.5 h-2.5 border border-theme-muted border-t-transparent rounded-full animate-spin" />
+            )}
+            Test PAT
+          </button>
+          {githubResult?.ok && (
+            <span className="text-[10px] text-green-500 dark:text-green-400">
+              Connected{githubResult.user ? ` as ${githubResult.user}` : ''}
+            </span>
+          )}
+          {githubResult && !githubResult.ok && (
+            <span className="text-[10px] text-red-500 dark:text-red-400">Invalid token</span>
+          )}
+        </div>
+        <p className="text-[10px] text-theme-muted mt-1">
+          Optional. Enables fetching PR diffs, file contents, and repo structure from GitHub. Needs <code className="text-indigo-400">repo</code> scope.
+        </p>
+      </Section>
+
+      {/* Section: GitLab PAT */}
+      <Section title="GitLab Personal Access Token">
+        <div className="relative">
+          <input
+            type={showGitlabPat ? 'text' : 'password'}
+            value={form.gitlabPat}
+            onChange={(e) => {
+              setForm({ ...form, gitlabPat: e.target.value });
+              setGitlabResult(null);
+            }}
+            placeholder="glpat-..."
+            className="pr-16"
+          />
+          <button
+            onClick={() => setShowGitlabPat(!showGitlabPat)}
+            className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-theme-muted hover:text-theme-secondary transition-colors"
+          >
+            {showGitlabPat ? 'Hide' : 'Show'}
+          </button>
+        </div>
+        <div className="flex items-center gap-2 mt-1.5">
+          <button
+            onClick={handleTestGitlab}
+            disabled={!form.gitlabPat || testingGitlab}
+            className="text-[10px] px-2.5 py-1 rounded border border-theme text-theme-muted hover:text-theme-primary hover:border-theme-hover disabled:opacity-40 transition-colors flex items-center gap-1.5"
+          >
+            {testingGitlab && (
+              <div className="w-2.5 h-2.5 border border-theme-muted border-t-transparent rounded-full animate-spin" />
+            )}
+            Test PAT
+          </button>
+          {gitlabResult?.ok && (
+            <span className="text-[10px] text-green-500 dark:text-green-400">
+              Connected{gitlabResult.user ? ` as ${gitlabResult.user}` : ''}
+            </span>
+          )}
+          {gitlabResult && !gitlabResult.ok && (
+            <span className="text-[10px] text-red-500 dark:text-red-400">Invalid token</span>
+          )}
+        </div>
+        <p className="text-[10px] text-theme-muted mt-1">
+          Optional. Enables fetching MR diffs, file contents, and repo structure from GitLab. Needs <code className="text-indigo-400">read_api</code> scope.
+        </p>
       </Section>
 
       {/* Section: Default Depth */}
@@ -342,12 +518,12 @@ function ProviderToggle({
   value,
   onChange,
 }: {
-  value: 'anthropic' | 'openai';
-  onChange: (v: 'anthropic' | 'openai') => void;
+  value: 'anthropic' | 'openai' | 'gemini';
+  onChange: (v: 'anthropic' | 'openai' | 'gemini') => void;
 }) {
   return (
     <div className="flex gap-1.5">
-      {(['anthropic', 'openai'] as const).map((p) => (
+      {(['anthropic', 'openai', 'gemini'] as const).map((p) => (
         <button
           key={p}
           onClick={() => onChange(p)}
@@ -358,7 +534,7 @@ function ProviderToggle({
               : 'bg-theme-main border-theme text-theme-muted hover:text-theme-secondary'
           )}
         >
-          {p === 'anthropic' ? 'Anthropic' : 'OpenAI'}
+          {p === 'anthropic' ? 'Anthropic' : p === 'gemini' ? 'Gemini' : 'OpenAI'}
         </button>
       ))}
     </div>

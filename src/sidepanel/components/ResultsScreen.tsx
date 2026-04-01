@@ -3,6 +3,7 @@ import type { GeneratedSkillFile, JiraStoryContext } from '../../shared/types';
 import { SKILL_LABELS } from '../../shared/constants';
 import { copyToClipboard, bytesToSize } from '../lib/utils';
 import { cn } from '../lib/utils';
+import RepoSyncPanel from './RepoSyncPanel';
 
 interface ResultsScreenProps {
   story: JiraStoryContext;
@@ -34,6 +35,10 @@ export default function ResultsScreen({
     (acc, f) => acc + (f.tokenUsage ? f.tokenUsage.inputTokens + f.tokenUsage.outputTokens : 0),
     0
   );
+  const filesWithScore = doneFiles.filter((f) => f.qualityScore != null);
+  const avgQuality = filesWithScore.length > 0
+    ? Math.round((filesWithScore.reduce((acc, f) => acc + (f.qualityScore ?? 0), 0) / filesWithScore.length) * 10) / 10
+    : 0;
 
   const handleCopy = async () => {
     if (!selectedFile) return;
@@ -95,6 +100,9 @@ export default function ResultsScreen({
           <StatItem label="Files" value={String(doneFiles.length)} />
           <StatItem label="Size" value={bytesToSize(totalBytes)} />
           <StatItem label="Story" value={story.key} mono />
+          {avgQuality > 0 && (
+            <StatItem label="Quality" value={`${avgQuality}/10`} />
+          )}
           {totalTokens > 0 && (
             <StatItem label="Tokens" value={totalTokens.toLocaleString()} />
           )}
@@ -119,7 +127,7 @@ export default function ResultsScreen({
                   : 'bg-theme-main border-[#222222] text-theme-muted cursor-not-allowed'
             )}
           >
-            {SKILL_LABELS[file.type]}
+            {SKILL_LABELS[file.type] ?? file.label ?? file.type}
             {file.status === 'error' && ' ✗'}
           </button>
         ))}
@@ -137,7 +145,7 @@ export default function ResultsScreen({
                 <span className="text-[8px] text-red-400 font-bold">!</span>
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-[11px] font-semibold text-theme-primary">{SKILL_LABELS[file.type]}</p>
+                <p className="text-[11px] font-semibold text-theme-primary">{SKILL_LABELS[file.type] ?? file.label ?? file.type}</p>
                 <p className="text-[10px] text-red-400 mt-0.5">
                   {file.errorMessage ?? 'Generation failed — check API key and try again'}
                 </p>
@@ -166,6 +174,9 @@ export default function ResultsScreen({
               <span className="text-[10px] font-mono text-theme-muted truncate">
                 {selectedFile.filename}
               </span>
+              {selectedFile.qualityScore != null && (
+                <QualityBadge score={selectedFile.qualityScore} repaired={selectedFile.repaired} />
+              )}
               {selectedFile.tokenUsage && (
                 <span className="text-[10px] text-theme-muted shrink-0">
                   {(selectedFile.tokenUsage.inputTokens + selectedFile.tokenUsage.outputTokens).toLocaleString()} tok
@@ -268,7 +279,29 @@ export default function ResultsScreen({
           </button>
         )}
       </div>
+
+      {/* Repo Sync */}
+      {doneFiles.length > 0 && (
+        <RepoSyncPanel story={story} skillFiles={doneFiles} />
+      )}
     </div>
+  );
+}
+
+function QualityBadge({ score, repaired }: { score: number; repaired?: boolean }) {
+  const color = score >= 9
+    ? 'text-green-400 bg-green-500/10 border-green-500/30'
+    : score >= 7
+      ? 'text-cyan-400 bg-cyan-500/10 border-cyan-500/30'
+      : score >= 5
+        ? 'text-amber-400 bg-amber-500/10 border-amber-500/30'
+        : 'text-red-400 bg-red-500/10 border-red-500/30';
+  const label = score >= 9 ? '★' : score >= 7 ? '●' : score >= 5 ? '◐' : '○';
+
+  return (
+    <span className={cn('text-[9px] font-mono px-1 py-0.5 rounded border shrink-0', color)}>
+      {label} {score}/10{repaired ? ' ↑' : ''}
+    </span>
   );
 }
 

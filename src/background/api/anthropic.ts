@@ -4,7 +4,8 @@ import type { SkillType } from '../../shared/types';
 export async function callAnthropic(
   settings: AppSettings,
   prompt: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  maxTokens = 2048
 ): Promise<string> {
   const resp = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
@@ -15,10 +16,10 @@ export async function callAnthropic(
     },
     body: JSON.stringify({
       model: settings.model,
-      max_tokens: 2048,
+      max_tokens: maxTokens,
       messages: [{ role: 'user', content: prompt }],
     }),
-    signal: signal ?? AbortSignal.timeout(30_000),
+    signal: signal ?? AbortSignal.timeout(60_000),
   });
 
   if (!resp.ok) {

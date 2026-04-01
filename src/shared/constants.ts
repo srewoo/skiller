@@ -8,6 +8,10 @@ export const SKILL_LABELS: Record<SkillType, string> = {
   'dataset-generation': 'Test Datasets',
   'risk-analysis': 'Risk Analysis',
   'test-plan': 'Test Plan',
+  'api-contract-testing': 'API Contracts',
+  'integration-testing': 'Integration Tests',
+  'code-review': 'Code Review',
+  'regression-testing': 'Regression Tests',
 };
 
 export const SKILL_DESCRIPTIONS: Record<SkillType, string> = {
@@ -18,6 +22,10 @@ export const SKILL_DESCRIPTIONS: Record<SkillType, string> = {
   'dataset-generation': 'Synthetic test data sets for automated testing',
   'risk-analysis': 'Risk matrix, failure modes, mitigation strategies',
   'test-plan': 'High-level test strategy and execution plan',
+  'api-contract-testing': 'Request/response schema validation and status codes',
+  'integration-testing': 'Cross-service and dependency integration tests',
+  'code-review': 'Security, performance, and correctness review checklist',
+  'regression-testing': 'Targeted tests to guard against regressions',
 };
 
 export const SKILL_ICONS: Record<SkillType, string> = {
@@ -28,17 +36,26 @@ export const SKILL_ICONS: Record<SkillType, string> = {
   'dataset-generation': '⊞',
   'risk-analysis': '⚠',
   'test-plan': '≡',
+  'api-contract-testing': '⇄',
+  'integration-testing': '⊕',
+  'code-review': '⊘',
+  'regression-testing': '↺',
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
   provider: 'anthropic',
   anthropicApiKey: '',
   openaiApiKey: '',
+  geminiApiKey: '',
+  githubPat: '',
+  gitlabPat: '',
   model: 'claude-sonnet-4-6',
   defaultDepth: 'Standard',
   jiraUrlPattern: 'atlassian.net',
   targetAgents: ['claude-code', 'cursor', 'copilot'],
   theme: 'dark',
+  customSkills: [],
+  templates: [],
 };
 
 export const ANTHROPIC_MODELS = [
@@ -51,6 +68,12 @@ export const OPENAI_MODELS = [
   { value: 'gpt-4o', label: 'GPT-4o' },
   { value: 'gpt-4o-mini', label: 'GPT-4o Mini' },
   { value: 'o3', label: 'o3' },
+];
+
+export const GEMINI_MODELS = [
+  { value: 'gemini-2.5-pro-preview-06-05', label: 'Gemini 2.5 Pro' },
+  { value: 'gemini-2.5-flash-preview-05-20', label: 'Gemini 2.5 Flash' },
+  { value: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash' },
 ];
 
 export const DEPTH_DESCRIPTIONS = {
@@ -69,6 +92,16 @@ export const STORAGE_KEYS = {
   SETTINGS: 'skiller_settings',
   LAST_STORY: 'skiller_last_story',
   HISTORY: 'skiller_history',
+  CUSTOM_SKILLS: 'skiller_custom_skills',
+  TEMPLATES: 'skiller_templates',
 };
 
 export const MAX_HISTORY_ENTRIES = 20;
+
+// Skills that require code context (only recommended when code is available)
+export const CODE_AWARE_SKILLS: SkillType[] = [
+  'api-contract-testing',
+  'integration-testing',
+  'code-review',
+  'regression-testing',
+];

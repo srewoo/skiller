@@ -1,5 +1,5 @@
 import { useCallback, useReducer, useEffect } from 'react';
-import type { JiraStoryContext, PlannerResult, SkillType, GeneratedSkillFile, TokenUsage } from '../shared/types';
+import type { JiraStoryContext, PlannerResult, SkillType, GeneratedSkillFile, SkillTemplate, TokenUsage } from '../shared/types';
 import { reducer, initialState } from './reducer';
 import { useMessages } from './hooks/useMessages';
 import { useSettings } from './hooks/useStorage';
@@ -14,6 +14,8 @@ import ResultsScreen from './components/ResultsScreen';
 import SettingsScreen from './components/SettingsScreen';
 import ManualInputScreen from './components/ManualInputScreen';
 import HistoryScreen from './components/HistoryScreen';
+import CustomSkillEditor from './components/CustomSkillEditor';
+import TemplateManager from './components/TemplateManager';
 import { useHistory } from './hooks/useHistory';
 
 // ─── App ──────────────────────────────────────────────────────────────────────
@@ -59,7 +61,9 @@ export default function App() {
     if (!isLoaded) return;
     const hasKey = settings.provider === 'anthropic'
       ? !!settings.anthropicApiKey
-      : !!settings.openaiApiKey;
+      : settings.provider === 'gemini'
+        ? !!settings.geminiApiKey
+        : !!settings.openaiApiKey;
     if (!hasKey && state.screen === 'idle') {
       dispatch({ type: 'SET_SCREEN', screen: 'welcome' });
     }
@@ -69,7 +73,9 @@ export default function App() {
   const handleMessage = useCallback(
     (message: { type: string; payload?: unknown }) => {
       switch (message.type) {
-        case 'JIRA_CONTEXT_EXTRACTED': {
+        case 'JIRA_CONTEXT_EXTRACTED':
+        case 'GITHUB_CONTEXT_EXTRACTED':
+        case 'GITLAB_CONTEXT_EXTRACTED': {
           const story = message.payload as JiraStoryContext;
           if (
             state.screen === 'idle' ||
@@ -106,6 +112,21 @@ export default function App() {
           break;
         }
 
+        case 'SKILL_REPAIRING': {
+          const p = message.payload as {
+            skill: SkillType;
+            filename: string;
+            score: number;
+          };
+          dispatch({
+            type: 'SKILL_REPAIRING',
+            skill: p.skill,
+            filename: p.filename,
+            score: p.score,
+          });
+          break;
+        }
+
         case 'SKILL_COMPLETE': {
           const p = message.payload as {
             skill: SkillType;
@@ -113,6 +134,8 @@ export default function App() {
             error?: string;
             tokenUsage?: TokenUsage;
             validationWarnings?: string[];
+            qualityScore?: number;
+            repaired?: boolean;
           };
           dispatch({
             type: 'SKILL_COMPLETE',
@@ -121,6 +144,8 @@ export default function App() {
             error: p.error,
             tokenUsage: p.tokenUsage,
             validationWarnings: p.validationWarnings,
+            qualityScore: p.qualityScore,
+            repaired: p.repaired,
           });
           break;
         }
@@ -184,9 +209,10 @@ export default function App() {
         includeComments: state.includeComments,
         includeLinkedIssues: state.includeLinkedIssues,
         classification: state.plannerResult.classification,
+        customSkillDefs: settings.customSkills ?? [],
       },
     });
-  }, [state.plannerResult, state.storyContext, state.customContext, state.includeComments, state.includeLinkedIssues]);
+  }, [state.plannerResult, state.storyContext, state.customContext, state.includeComments, state.includeLinkedIssues, settings.customSkills]);
 
   const handleRefreshStory = useCallback(async () => {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -194,7 +220,7 @@ export default function App() {
 
     const response = await chrome.runtime.sendMessage({
       type: 'GET_PAGE_CONTEXT',
-      payload: { tabId: tab.id },
+      payload: { tabId: tab.id, url: tab.url },
     }) as { success: boolean; data?: JiraStoryContext };
 
     if (response.success && response.data) {
@@ -228,15 +254,16 @@ export default function App() {
         includeComments: state.includeComments,
         includeLinkedIssues: state.includeLinkedIssues,
         classification: state.plannerResult.classification,
+        customSkillDefs: settings.customSkills ?? [],
       },
     });
-  }, [state.plannerResult, state.storyContext, state.customContext, state.includeComments, state.includeLinkedIssues]);
+  }, [state.plannerResult, state.storyContext, state.customContext, state.includeComments, state.includeLinkedIssues, settings.customSkills]);
 
   // After saving settings, if we came from welcome, go to idle
   const handleSaveSettings = useCallback(async (s: typeof settings) => {
     await saveSettings(s);
     if (state.screen === 'settings') {
-      const hasKey = s.provider === 'anthropic' ? !!s.anthropicApiKey : !!s.openaiApiKey;
+      const hasKey = s.provider === 'anthropic' ? !!s.anthropicApiKey : s.provider === 'gemini' ? !!s.geminiApiKey : !!s.openaiApiKey;
       if (hasKey) {
         dispatch({ type: 'SET_SCREEN', screen: 'idle' });
       }
@@ -300,6 +327,8 @@ export default function App() {
             onBack={() => dispatch({ type: 'SET_SCREEN', screen: 'story-detected' })}
             onToggleSkill={(skill) => dispatch({ type: 'TOGGLE_SKILL', skill })}
             onSetDepth={(skill, depth) => dispatch({ type: 'SET_SKILL_DEPTH', skill, depth })}
+            customSkills={settings.customSkills ?? []}
+            onAddSkill={(skill, label, depth) => dispatch({ type: 'ADD_SKILL', skill, label, depth })}
           />
         );
 
@@ -346,6 +375,31 @@ export default function App() {
               const prevScreen = state.storyContext ? 'story-detected' : 'idle';
               dispatch({ type: 'SET_SCREEN', screen: prevScreen });
             }}
+          />
+        );
+
+      case 'custom-skills':
+        return (
+          <CustomSkillEditor
+            customSkills={settings.customSkills ?? []}
+            onSave={async (skills) => {
+              await saveSettings({ ...settings, customSkills: skills });
+            }}
+            onBack={() => dispatch({ type: 'SET_SCREEN', screen: 'settings' })}
+          />
+        );
+
+      case 'templates':
+        return (
+          <TemplateManager
+            templates={settings.templates ?? []}
+            onSave={async (templates) => {
+              await saveSettings({ ...settings, templates });
+            }}
+            onApply={(template: SkillTemplate) => {
+              dispatch({ type: 'APPLY_TEMPLATE', template });
+            }}
+            onBack={() => dispatch({ type: 'SET_SCREEN', screen: state.storyContext ? 'story-detected' : 'idle' })}
           />
         );
 

@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import type { JiraStoryContext, PlannerResult, SkillType, SkillRecommendation } from '../../shared/types';
+import type { CustomSkillDefinition, JiraStoryContext, PlannerResult, SkillType, SkillRecommendation } from '../../shared/types';
 import {
   SKILL_LABELS,
   SKILL_DESCRIPTIONS,
@@ -15,6 +15,8 @@ interface SkillPlanReviewScreenProps {
   onBack: () => void;
   onToggleSkill: (skill: SkillType) => void;
   onSetDepth: (skill: SkillType, depth: 'Shallow' | 'Standard' | 'Deep') => void;
+  customSkills?: CustomSkillDefinition[];
+  onAddSkill?: (skill: SkillType, label: string, depth: 'Shallow' | 'Standard' | 'Deep') => void;
 }
 
 const DEPTH_OPTIONS: Array<'Shallow' | 'Standard' | 'Deep'> = ['Shallow', 'Standard', 'Deep'];
@@ -53,6 +55,8 @@ export default function SkillPlanReviewScreen({
   onBack,
   onToggleSkill,
   onSetDepth,
+  customSkills = [],
+  onAddSkill,
 }: SkillPlanReviewScreenProps) {
   const enabledCount = plannerResult.recommendedSkills.filter((s) => s.enabled).length;
   const totalCount = plannerResult.recommendedSkills.length;
@@ -128,19 +132,56 @@ export default function SkillPlanReviewScreen({
         </div>
 
         <div className="space-y-1.5">
-          {plannerResult.recommendedSkills.map((skill) => (
-            <SkillCard
-              key={skill.skill}
-              skill={skill.skill}
-              depth={skill.depth}
-              reason={skill.reason}
-              enabled={skill.enabled}
-              onToggle={() => onToggleSkill(skill.skill)}
-              onSetDepth={(d) => onSetDepth(skill.skill, d)}
-            />
-          ))}
+          {plannerResult.recommendedSkills.map((skill) => {
+            const customDef = customSkills.find((c) => c.id === skill.skill);
+            return (
+              <SkillCard
+                key={skill.skill}
+                skill={skill.skill}
+                label={customDef?.label}
+                depth={skill.depth}
+                reason={skill.reason}
+                enabled={skill.enabled}
+                onToggle={() => onToggleSkill(skill.skill)}
+                onSetDepth={(d) => onSetDepth(skill.skill, d)}
+              />
+            );
+          })}
         </div>
       </div>
+
+      {/* Custom Skills */}
+      {customSkills.length > 0 && onAddSkill && (
+        <div className="mx-3 mt-2">
+          <p className="text-[10px] font-semibold text-theme-muted uppercase tracking-wider mb-2 px-0.5">
+            Custom Skills
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {customSkills.map((cs) => {
+              const alreadyAdded = plannerResult.recommendedSkills.some(
+                (s) => s.skill === (cs.id as SkillType)
+              );
+              return (
+                <button
+                  key={cs.id}
+                  onClick={() => onAddSkill(cs.id as SkillType, cs.label, 'Standard')}
+                  title={cs.description}
+                  className={cn(
+                    'text-[10px] px-2 py-1 rounded-lg border transition-all flex items-center gap-1',
+                    alreadyAdded
+                      ? 'bg-indigo-600/20 border-indigo-500/40 text-indigo-400'
+                      : 'bg-theme-card border-theme text-theme-secondary hover:border-indigo-500/40 hover:text-indigo-400'
+                  )}
+                >
+                  <span>{cs.icon || '◆'}</span>
+                  {cs.label}
+                  {!alreadyAdded && <span className="text-theme-muted">+</span>}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Error */}
       {error && (
@@ -186,6 +227,7 @@ export default function SkillPlanReviewScreen({
 
 function SkillCard({
   skill,
+  label,
   depth,
   reason,
   enabled,
@@ -193,12 +235,16 @@ function SkillCard({
   onSetDepth,
 }: {
   skill: SkillType;
+  label?: string;
   depth: 'Shallow' | 'Standard' | 'Deep';
   reason: string;
   enabled: boolean;
   onToggle: () => void;
   onSetDepth: (d: 'Shallow' | 'Standard' | 'Deep') => void;
 }) {
+  const displayLabel = SKILL_LABELS[skill] ?? label ?? skill;
+  const displayDesc = SKILL_DESCRIPTIONS[skill] ?? reason;
+
   return (
     <div
       className={cn(
@@ -215,7 +261,7 @@ function SkillCard({
           onClick={onToggle}
           onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onToggle())}
           aria-pressed={enabled}
-          aria-label={`Toggle ${SKILL_LABELS[skill]}`}
+          aria-label={`Toggle ${displayLabel}`}
           className={cn(
             'mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-1 focus:ring-offset-transparent',
             enabled
@@ -234,12 +280,12 @@ function SkillCard({
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5 mb-0.5">
             <span className="text-xs font-semibold text-theme-primary">
-              {SKILL_LABELS[skill]}
+              {displayLabel}
             </span>
             <span className="text-[10px] font-mono text-theme-muted">.skill.md</span>
           </div>
           <p className="text-[10px] text-theme-muted leading-snug">
-            {SKILL_DESCRIPTIONS[skill]}
+            {displayDesc}
           </p>
           {enabled && (
             <p className="text-[10px] text-theme-muted mt-0.5 italic">{reason}</p>

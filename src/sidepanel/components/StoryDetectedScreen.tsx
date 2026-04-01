@@ -15,10 +15,17 @@ interface StoryDetectedScreenProps {
 }
 
 const TYPE_COLORS: Record<string, string> = {
+  // Jira
   Story: 'text-blue-400 bg-blue-400/10 border-blue-400/20',
   Epic: 'text-purple-400 bg-purple-400/10 border-purple-400/20',
   Bug: 'text-red-400 bg-red-400/10 border-red-400/20',
   Task: 'text-zinc-400 bg-zinc-400/10 border-zinc-400/20',
+  // GitHub / GitLab
+  PR: 'text-green-400 bg-green-400/10 border-green-400/20',
+  MR: 'text-green-400 bg-green-400/10 border-green-400/20',
+  Issue: 'text-amber-400 bg-amber-400/10 border-amber-400/20',
+  Repo: 'text-indigo-400 bg-indigo-400/10 border-indigo-400/20',
+  File: 'text-cyan-400 bg-cyan-400/10 border-cyan-400/20',
 };
 
 export default function StoryDetectedScreen({
@@ -40,7 +47,7 @@ export default function StoryDetectedScreen({
       {/* Story Card */}
       <div className="mx-3 mt-3 bg-theme-card rounded-xl border border-theme overflow-hidden">
         {/* Story Header */}
-        <div className="px-3 py-2.5 border-b border-theme flex items-start gap-2">
+        <div className="px-3 py-2.5 border-b border-theme flex items-start justify-between gap-2">
           <div className="flex items-center gap-2 shrink-0 mt-0.5">
             <span
               className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold border ${typeColor}`}
@@ -51,17 +58,30 @@ export default function StoryDetectedScreen({
               {story.key}
             </span>
           </div>
+          {/* Platform badge */}
+          {story.platform && story.platform !== 'jira' && story.platform !== 'manual' && (
+            <PlatformBadge platform={story.platform} />
+          )}
         </div>
 
         {/* Title */}
         <div className="px-3 py-2.5">
           <h3 className="text-sm font-medium text-theme-primary leading-snug">
-            {story.title || 'Untitled Issue'}
+            {story.title || 'Untitled'}
           </h3>
+          {/* Branch info for PRs/MRs */}
+          {(story.baseBranch || story.headBranch) && (
+            <p className="text-[10px] text-theme-muted mt-1 font-mono">
+              {story.headBranch && <span className="text-indigo-400">{story.headBranch}</span>}
+              {story.headBranch && story.baseBranch && <span className="mx-1">→</span>}
+              {story.baseBranch && <span>{story.baseBranch}</span>}
+            </p>
+          )}
         </div>
 
         {/* Meta */}
         <div className="px-3 pb-2.5 flex flex-wrap gap-1.5">
+          {/* Jira-specific */}
           {story.storyPoints !== undefined && (
             <MetaBadge icon="◈" label={`${story.storyPoints} pts`} />
           )}
@@ -71,6 +91,7 @@ export default function StoryDetectedScreen({
           {story.epicLink && (
             <MetaBadge icon="⊞" label={truncate(story.epicLink, 20)} />
           )}
+          {/* Common */}
           {story.status && (
             <MetaBadge icon="●" label={story.status} />
           )}
@@ -79,6 +100,9 @@ export default function StoryDetectedScreen({
           )}
           {story.assignee && (
             <MetaBadge icon="◉" label={truncate(story.assignee, 15)} />
+          )}
+          {story.milestone && (
+            <MetaBadge icon="⚑" label={truncate(story.milestone, 20)} />
           )}
           {story.components?.slice(0, 2).map((c) => (
             <MetaBadge key={c} icon="⬡" label={truncate(c, 15)} />
@@ -89,6 +113,16 @@ export default function StoryDetectedScreen({
           {story.labels.slice(0, 3).map((l) => (
             <MetaBadge key={l} label={l} />
           ))}
+          {/* Code context summary */}
+          {story.codeContext?.changedFiles?.length ? (
+            <MetaBadge icon="±" label={`${story.codeContext.changedFiles.length} files`} />
+          ) : null}
+          {story.ciStatus && (
+            <MetaBadge
+              icon={story.ciStatus === 'success' ? '✓' : story.ciStatus === 'failed' ? '✗' : '○'}
+              label={`CI: ${story.ciStatus}`}
+            />
+          )}
         </div>
 
         {/* Description preview */}
@@ -100,6 +134,25 @@ export default function StoryDetectedScreen({
           </div>
         )}
       </div>
+
+      {/* Repo root hint — guide users to a PR or issue for richer context */}
+      {story.type === 'Repo' && (
+        <div className="mx-3 mt-2 rounded-xl border border-amber-500/20 bg-amber-500/5 px-3 py-2.5 flex gap-2">
+          <svg className="shrink-0 mt-0.5 text-amber-400" width="13" height="13" viewBox="0 0 13 13" fill="none">
+            <circle cx="6.5" cy="6.5" r="5.5" stroke="currentColor" strokeWidth="1.2" />
+            <path d="M6.5 4v3M6.5 9v.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+          </svg>
+          <div>
+            <p className="text-[11px] font-semibold text-amber-400 leading-snug">Repo root — limited context</p>
+            <p className="text-[10px] text-theme-muted mt-0.5 leading-snug">
+              For richer skill files, navigate to a specific{' '}
+              <span className="text-theme-secondary">Pull Request</span> or{' '}
+              <span className="text-theme-secondary">Issue</span>.
+              Repo pages have no diff or acceptance criteria to analyse.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Context Options */}
       <div className="mx-3 mt-2 bg-theme-card rounded-xl border border-theme p-3 space-y-2.5">
@@ -170,6 +223,30 @@ export default function StoryDetectedScreen({
       </div>
     </div>
   );
+}
+
+function PlatformBadge({ platform }: { platform: string }) {
+  if (platform === 'github') {
+    return (
+      <span className="flex items-center gap-1 text-[9px] text-theme-muted bg-theme-elevated border border-theme px-1.5 py-0.5 rounded-md shrink-0">
+        <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor">
+          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/>
+        </svg>
+        GitHub
+      </span>
+    );
+  }
+  if (platform === 'gitlab') {
+    return (
+      <span className="flex items-center gap-1 text-[9px] text-orange-400 bg-orange-400/10 border border-orange-400/20 px-1.5 py-0.5 rounded-md shrink-0">
+        <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor">
+          <path d="M15.97 9.058l-.895-2.756L13.3 1.73a.353.353 0 0 0-.672 0L10.862 6.3H5.138L3.372 1.73a.353.353 0 0 0-.672 0L.925 6.302.03 9.058a.592.592 0 0 0 .215.66L8 15l7.755-5.282a.592.592 0 0 0 .215-.66"/>
+        </svg>
+        GitLab
+      </span>
+    );
+  }
+  return null;
 }
 
 function MetaBadge({ icon, label }: { icon?: string; label: string }) {

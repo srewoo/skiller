@@ -1,19 +1,60 @@
-import type { JiraStoryContext } from '../../shared/types';
+import type { JiraStoryContext, SourceItemType } from '../../shared/types';
 
 interface PlanningScreenProps {
   story: JiraStoryContext;
   onCancel: () => void;
 }
 
-const STEPS = [
-  { label: 'Parsing story context' },
-  { label: 'Classifying issue type' },
-  { label: 'Assessing complexity' },
-  { label: 'Selecting skill files' },
-  { label: 'Calibrating depth' },
-];
+const HEADING_MAP: Partial<Record<SourceItemType, string>> = {
+  PR: 'Analyzing Pull Request',
+  MR: 'Analyzing Merge Request',
+  Issue: 'Analyzing Issue',
+  Repo: 'Analyzing Repository',
+  File: 'Analyzing File',
+};
+
+function getSteps(type: SourceItemType): string[] {
+  switch (type) {
+    case 'PR':
+    case 'MR':
+      return [
+        'Parsing code changes',
+        'Classifying change type',
+        'Assessing complexity',
+        'Selecting skill files',
+        'Calibrating depth',
+      ];
+    case 'File':
+      return [
+        'Parsing file content',
+        'Detecting patterns & dependencies',
+        'Assessing complexity',
+        'Selecting skill files',
+        'Calibrating depth',
+      ];
+    case 'Repo':
+      return [
+        'Parsing repository context',
+        'Detecting tech stack',
+        'Assessing complexity',
+        'Selecting skill files',
+        'Calibrating depth',
+      ];
+    default:
+      return [
+        'Parsing story context',
+        'Classifying issue type',
+        'Assessing complexity',
+        'Selecting skill files',
+        'Calibrating depth',
+      ];
+  }
+}
 
 export default function PlanningScreen({ story, onCancel }: PlanningScreenProps) {
+  const heading = HEADING_MAP[story.type] ?? 'Analyzing Story';
+  const steps = getSteps(story.type);
+
   return (
     <div className="flex flex-col items-center justify-center px-6 py-10 animate-fade-in">
       {/* Spinner */}
@@ -32,7 +73,7 @@ export default function PlanningScreen({ story, onCancel }: PlanningScreenProps)
       </div>
 
       <h3 className="text-sm font-semibold text-theme-primary mb-1">
-        Analyzing Story
+        {heading}
       </h3>
       <p className="text-[11px] text-theme-muted mb-6 font-mono">
         {story.key} — {story.title.slice(0, 30)}{story.title.length > 30 ? '…' : ''}
@@ -40,10 +81,10 @@ export default function PlanningScreen({ story, onCancel }: PlanningScreenProps)
 
       {/* Step progress */}
       <div className="w-full max-w-[260px] space-y-2">
-        {STEPS.map((step, i) => (
-          <div key={step.label} className="flex items-center gap-2.5">
+        {steps.map((label, i) => (
+          <div key={label} className="flex items-center gap-2.5">
             <StepIndicator index={i} />
-            <span className="text-[11px] text-theme-secondary">{step.label}</span>
+            <span className="text-[11px] text-theme-secondary">{label}</span>
           </div>
         ))}
       </div>

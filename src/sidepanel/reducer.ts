@@ -3,10 +3,18 @@ import type {
   AppScreen,
   JiraStoryContext,
   PlannerResult,
+  SkillRecommendation,
+  SkillTemplate,
   SkillType,
   TokenUsage,
 } from '../shared/types';
 import { DEFAULT_SETTINGS } from '../shared/constants';
+
+/** Remove a wrapping ```markdown / ```yaml / ``` fence that the LLM may add. */
+function stripOuterFence(content: string): string {
+  const match = content.match(/^```[a-z]*\n([\s\S]*?)\n?```\s*$/);
+  return match ? match[1] : content;
+}
 
 export type Action =
   | { type: 'SET_SCREEN'; screen: AppScreen }
@@ -14,7 +22,8 @@ export type Action =
   | { type: 'SET_PLANNER_RESULT'; result: PlannerResult }
   | { type: 'START_GENERATING' }
   | { type: 'SKILL_STREAM_CHUNK'; skill: SkillType; filename: string; chunk: string; reset: boolean }
-  | { type: 'SKILL_COMPLETE'; skill: SkillType; filename: string; error?: string; tokenUsage?: TokenUsage; validationWarnings?: string[] }
+  | { type: 'SKILL_REPAIRING'; skill: SkillType; filename: string; score: number }
+  | { type: 'SKILL_COMPLETE'; skill: SkillType; filename: string; error?: string; tokenUsage?: TokenUsage; validationWarnings?: string[]; qualityScore?: number; repaired?: boolean }
   | { type: 'ALL_SKILLS_COMPLETE' }
   | { type: 'TOGGLE_SKILL'; skill: SkillType }
   | { type: 'SET_SKILL_DEPTH'; skill: SkillType; depth: 'Shallow' | 'Standard' | 'Deep' }
@@ -25,6 +34,8 @@ export type Action =
   | { type: 'CANCEL_PLANNING' }
   | { type: 'CANCEL_GENERATION' }
   | { type: 'RETRY_SKILL'; skill: SkillType }
+  | { type: 'APPLY_TEMPLATE'; template: SkillTemplate }
+  | { type: 'ADD_SKILL'; skill: SkillType; label: string; depth: 'Shallow' | 'Standard' | 'Deep' }
   | { type: 'RESET' };
 
 export const initialState: AppState = {
@@ -51,7 +62,7 @@ export function reducer(state: AppState, action: Action): AppState {
         plannerResult: action.result,
         skillFiles: action.result.recommendedSkills.map((s) => ({
           type: s.skill,
-          filename: `${action.result.storyKey.toLowerCase()}-${s.skill}.skill.md`,
+          filename: `${action.result.storyKey.toLowerCase().replace(/[/\\]/g, '-')}-${s.skill}.skill.md`,
           content: '',
           status: 'pending',
         })),
@@ -87,6 +98,16 @@ export function reducer(state: AppState, action: Action): AppState {
       };
     }
 
+    case 'SKILL_REPAIRING': {
+      return {
+        ...state,
+        skillFiles: state.skillFiles.map((f) => {
+          if (f.type !== action.skill) return f;
+          return { ...f, status: 'repairing', qualityScore: action.score };
+        }),
+      };
+    }
+
     case 'SKILL_COMPLETE': {
       return {
         ...state,
@@ -95,10 +116,13 @@ export function reducer(state: AppState, action: Action): AppState {
           return {
             ...f,
             status: action.error ? 'error' : 'done',
+            content: action.error ? f.content : stripOuterFence(f.content ?? ''),
             streamingContent: undefined,
             errorMessage: action.error,
             tokenUsage: action.tokenUsage,
             validationWarnings: action.validationWarnings,
+            qualityScore: action.qualityScore,
+            repaired: action.repaired,
           };
         }),
       };
@@ -159,6 +183,110 @@ export function reducer(state: AppState, action: Action): AppState {
             : f
         ),
       };
+
+    case 'APPLY_TEMPLATE': {
+      const tpl = action.template;
+
+      // Build updated skills: for each template skill, update depth/enable; disable others
+      const existing = state.plannerResult?.recommendedSkills ?? [];
+      const existingIds = new Set(existing.map((s) => s.skill));
+
+      const updated: SkillRecommendation[] = existing.map((s) =>
+        tpl.skills.includes(s.skill)
+          ? { ...s, enabled: true, depth: tpl.defaultDepth }
+          : { ...s, enabled: false }
+      );
+
+      // Add template skills not already in the list
+      for (const skillId of tpl.skills) {
+        if (!existingIds.has(skillId)) {
+          updated.push({
+            skill: skillId,
+            depth: tpl.defaultDepth,
+            reason: `From template: ${tpl.name}`,
+            enabled: true,
+          });
+        }
+      }
+
+      const plannerResult: PlannerResult = state.plannerResult
+        ? { ...state.plannerResult, recommendedSkills: updated }
+        : {
+            storyKey: state.storyContext?.key ?? 'template',
+            classification: [],
+            complexity: 'Medium',
+            domains: [],
+            recommendedSkills: tpl.skills.map((s) => ({
+              skill: s,
+              depth: tpl.defaultDepth,
+              reason: `From template: ${tpl.name}`,
+              enabled: true,
+            })),
+            reasoning: `Applied template: ${tpl.name}`,
+          };
+
+      const key = (state.storyContext?.key ?? 'template').toLowerCase().replace(/[/\\]/g, '-');
+      const skillFiles = plannerResult.recommendedSkills.map((s) => {
+        const prev = state.skillFiles.find((f) => f.type === s.skill);
+        return prev ?? {
+          type: s.skill,
+          filename: `${key}-${s.skill}.skill.md`,
+          content: '',
+          status: 'pending' as const,
+        };
+      });
+
+      return {
+        ...state,
+        screen: 'skill-plan-review',
+        plannerResult,
+        skillFiles,
+        includeComments: tpl.includeComments,
+        includeLinkedIssues: tpl.includeLinkedIssues,
+        customContext: tpl.customContext || state.customContext,
+        error: undefined,
+      };
+    }
+
+    case 'ADD_SKILL': {
+      if (!state.plannerResult) return state;
+      const { skill, label, depth } = action;
+
+      // If already in the list, just toggle it on
+      if (state.plannerResult.recommendedSkills.find((s) => s.skill === skill)) {
+        return {
+          ...state,
+          plannerResult: {
+            ...state.plannerResult,
+            recommendedSkills: state.plannerResult.recommendedSkills.map((s) =>
+              s.skill === skill ? { ...s, enabled: true, depth } : s
+            ),
+          },
+        };
+      }
+
+      const key = (state.storyContext?.key ?? 'story').toLowerCase().replace(/[/\\]/g, '-');
+      return {
+        ...state,
+        plannerResult: {
+          ...state.plannerResult,
+          recommendedSkills: [
+            ...state.plannerResult.recommendedSkills,
+            { skill, depth, reason: `Custom skill: ${label}`, enabled: true },
+          ],
+        },
+        skillFiles: [
+          ...state.skillFiles,
+          {
+            type: skill,
+            label,
+            filename: `${key}-${skill}.skill.md`,
+            content: '',
+            status: 'pending' as const,
+          },
+        ],
+      };
+    }
 
     case 'RESET':
       return { ...initialState };

@@ -65,6 +65,21 @@
       font-size: 0.75rem;
       font-weight: 600;
     }
+    .badge-green {
+      background: #22c55e20;
+      color: #22c55e;
+      border-color: #22c55e30;
+    }
+    .badge-amber {
+      background: #f59e0b20;
+      color: #f59e0b;
+      border-color: #f59e0b30;
+    }
+    .badge-cyan {
+      background: #06b6d420;
+      color: #06b6d4;
+      border-color: #06b6d430;
+    }
     table {
       width: 100%;
       border-collapse: collapse;
@@ -85,36 +100,100 @@
 </head>
 <body>
   <h1>skiller Help Guide</h1>
-  <p class="subtitle">Generate agent-ready QA skill files from Jira stories or any text description.</p>
+  <p class="subtitle">Generate agent-ready QA skill files from Jira stories, GitHub PRs, GitLab MRs, issues, file views, and free-text descriptions.</p>
 
   <h2>Getting Started</h2>
   <div class="card">
-    <h3>1. Set up your API key</h3>
-    <p>Click the <span class="badge">Settings</span> icon in the header. Choose your provider (Anthropic or OpenAI), paste your API key, and click <strong>Test Connection</strong> to verify it works.</p>
+    <h3>1. Set up your AI provider</h3>
+    <p>Click the <span class="badge">Settings</span> icon in the header. Choose your provider (<strong>Anthropic</strong>, <strong>OpenAI</strong>, or <strong>Google Gemini</strong>), paste your API key, and click <strong>Test Connection</strong> to verify it works.</p>
 
-    <h3>2. Open a Jira story</h3>
-    <p>Navigate to any issue on <code>*.atlassian.net/browse/</code>. skiller automatically detects the story and extracts its details (title, description, acceptance criteria, labels, etc.).</p>
+    <h3>2. Open a supported page</h3>
+    <p>skiller automatically detects and extracts context from:</p>
+    <ul>
+      <li><strong>Jira</strong> — any issue on <code>*.atlassian.net/browse/KEY-123</code></li>
+      <li><strong>GitHub</strong> — Pull Requests, Issues, file views (<code>/blob/</code>), and repo root pages on <code>github.com</code></li>
+      <li><strong>GitLab</strong> — Merge Requests, Issues, file views (<code>/-/blob/</code>), and repo root pages on <code>gitlab.com</code></li>
+    </ul>
 
     <h3>3. Or enter any text</h3>
-    <p>Click <strong>Generate from text</strong> on the home screen. Type or paste any description — a feature spec, bug report, API docs, or user flow. No Jira required.</p>
+    <p>Click <strong>Generate from text</strong> on the home screen. Type or paste any description — a feature spec, bug report, API docs, or user flow. No Jira or GitHub account required.</p>
 
     <h3>4. Analyze and generate</h3>
     <p>Click <strong>Analyze &amp; Plan</strong>. skiller's AI recommends which skill files to generate and at what depth. Review the plan, toggle skills on/off, adjust depth, then hit <strong>Generate</strong>.</p>
   </div>
 
+  <h2>Supported Page Types</h2>
+  <table>
+    <thead>
+      <tr><th>Page Type</th><th>Badge</th><th>What skiller extracts</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>GitHub / GitLab Pull Request or Merge Request</td>
+        <td><span class="badge badge-green">PR / MR</span></td>
+        <td>Title, description, diff, changed files, CI status, branches, reviewers, labels, milestones</td>
+      </tr>
+      <tr>
+        <td>GitHub / GitLab Issue</td>
+        <td><span class="badge badge-amber">Issue</span></td>
+        <td>Title, description, labels, assignee, milestone, state</td>
+      </tr>
+      <tr>
+        <td>GitHub / GitLab File View (<code>/blob/</code>)</td>
+        <td><span class="badge badge-cyan">File</span></td>
+        <td>Full file content + repo structure. Skills are tailored to the specific code in the file.</td>
+      </tr>
+      <tr>
+        <td>GitHub / GitLab Repo Root</td>
+        <td><span class="badge">Repo</span></td>
+        <td>Repo tree, tech stack, CI config, OpenAPI spec (if present), core source files. Best for overall QA strategy.</td>
+      </tr>
+      <tr>
+        <td>Jira Issue</td>
+        <td><span class="badge">Story / Bug / Task</span></td>
+        <td>Title, description, acceptance criteria, labels, story points, sprint, epic, comments, linked issues</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>GitHub &amp; GitLab API Access (PAT)</h2>
+  <div class="card">
+    <p>For private repositories and richer context enrichment, add a Personal Access Token (PAT) in <span class="badge">Settings</span>. skiller uses the PAT to call the GitHub or GitLab REST API to fetch diffs, file contents, pipelines, and repo structure directly — going beyond what's visible in the DOM.</p>
+
+    <h3>GitHub PAT</h3>
+    <ol>
+      <li>Go to <code>github.com → Settings → Developer settings → Personal access tokens → Fine-grained tokens</code></li>
+      <li>Create a token with read access to <strong>Contents</strong>, <strong>Pull requests</strong>, and <strong>Issues</strong> for the repos you want to analyze</li>
+      <li>Paste the token into <strong>Settings → GitHub PAT</strong> in skiller and click <strong>Test</strong></li>
+    </ol>
+
+    <h3>GitLab PAT</h3>
+    <ol>
+      <li>Go to <code>gitlab.com → User Settings → Access Tokens</code></li>
+      <li>Create a token with <strong>read_api</strong> scope</li>
+      <li>Paste into <strong>Settings → GitLab PAT</strong> in skiller and click <strong>Test</strong></li>
+    </ol>
+
+    <p>Without a PAT, skiller falls back to DOM extraction and browser session cookies for authenticated pages. PATs are stored encrypted (AES-256-GCM) in local browser storage.</p>
+  </div>
+
   <h2>Skill File Types</h2>
   <table>
     <thead>
-      <tr><th>Skill</th><th>What it does</th><th>When to use</th></tr>
+      <tr><th>Skill</th><th>What it does</th><th>When recommended</th></tr>
     </thead>
     <tbody>
       <tr><td>Test Cases</td><td>Systematic functional test cases based on acceptance criteria</td><td>Always — core coverage</td></tr>
-      <tr><td>Negative Testing</td><td>Invalid inputs, injection attacks, auth bypass attempts</td><td>Features with user input or APIs</td></tr>
+      <tr><td>Negative Testing</td><td>Invalid inputs, injection attacks, auth bypass attempts</td><td>Features with user input or API endpoints</td></tr>
       <tr><td>Edge Cases</td><td>Boundary values, race conditions, Unicode, timezone issues</td><td>Medium/High complexity features</td></tr>
       <tr><td>LLM Evals</td><td>Quality scoring rubrics for AI-generated outputs</td><td>AI/ML features only</td></tr>
       <tr><td>Test Datasets</td><td>Valid, invalid, and edge-case data in JSON format</td><td>Data-heavy features</td></tr>
-      <tr><td>Risk Analysis</td><td>STRIDE threat model, risk register, mitigations</td><td>Security-sensitive or complex features</td></tr>
-      <tr><td>Test Plan</td><td>Full test strategy with scope, approach, and execution order</td><td>Epics or multi-service features</td></tr>
+      <tr><td>Risk Analysis</td><td>STRIDE threat model, risk register, mitigations</td><td>Security-sensitive or high-complexity features</td></tr>
+      <tr><td>Test Plan</td><td>Full test strategy with scope, approach, and execution order</td><td>Epics, multi-service features, or repo-level analysis</td></tr>
+      <tr><td>API Contract Testing</td><td>Request/response schema validation, breaking-change detection</td><td>PRs/MRs touching API routes, controllers, or OpenAPI specs</td></tr>
+      <tr><td>Integration Testing</td><td>Database queries, HTTP clients, message queues, external services</td><td>PRs/MRs with DB or service integration changes</td></tr>
+      <tr><td>Code Review</td><td>Security, performance, maintainability, and correctness analysis</td><td>All PRs/MRs and file views</td></tr>
+      <tr><td>Regression Testing</td><td>Ensures existing functionality isn't broken by the change</td><td>All PRs/MRs with code changes</td></tr>
     </tbody>
   </table>
 
@@ -124,11 +203,31 @@
       <tr><th>Depth</th><th>Test Cases</th><th>Best for</th></tr>
     </thead>
     <tbody>
-      <tr><td><span class="badge">Shallow</span></td><td>5-10</td><td>Quick checks, low-complexity features</td></tr>
-      <tr><td><span class="badge">Standard</span></td><td>15-25</td><td>Most features — good balance of coverage and cost</td></tr>
+      <tr><td><span class="badge">Shallow</span></td><td>5–10</td><td>Quick checks, low-complexity features</td></tr>
+      <tr><td><span class="badge">Standard</span></td><td>15–25</td><td>Most features — good balance of coverage and cost</td></tr>
       <tr><td><span class="badge">Deep</span></td><td>30+</td><td>Critical features, security-sensitive, pre-release</td></tr>
     </tbody>
   </table>
+
+  <h2>Custom Skills</h2>
+  <div class="card">
+    <p>Create your own skill templates in <span class="badge">Settings → Custom Skills</span>. A custom skill has a name, description, and a prompt template. Use the following placeholders in your template:</p>
+    <ul>
+      <li><code>{KEY}</code> — the story/PR key or identifier</li>
+      <li><code>{TITLE}</code> — the title of the story or PR</li>
+      <li><code>{DESCRIPTION}</code> — the full description or diff</li>
+      <li><code>{ACCEPTANCE_CRITERIA}</code> — acceptance criteria (Jira stories)</li>
+      <li><code>{CUSTOM_CONTEXT}</code> — any additional context you provide at generation time</li>
+    </ul>
+    <p>Custom skills appear in the Skill Plan Review screen and can be toggled on like any built-in skill. They are stored locally and never shared.</p>
+  </div>
+
+  <h2>Team Templates</h2>
+  <div class="card">
+    <p>Templates let you save a pre-configured set of skills and settings to reuse across stories. Create them in <span class="badge">Settings → Templates</span>.</p>
+    <p>On the Skill Plan Review screen, click <strong>Templates</strong> to apply a saved template. It will pre-select the skills, depth levels, and context from the template — overriding the AI's recommendation.</p>
+    <p>Templates support <strong>Repo Sync</strong>: link a template to a GitHub or GitLab repository. When you visit a page from that repo, the matching template is suggested automatically.</p>
+  </div>
 
   <h2>Using Generated Skill Files</h2>
   <div class="card">
@@ -137,22 +236,67 @@
       <li>Download the skill file(s) from skiller</li>
       <li>Place them in <code>.claude/skills/</code> inside your project</li>
       <li>Open Claude Code in your terminal: <code>claude</code></li>
-      <li>Run: <code>/test-case-generation https://your-app-url.com</code></li>
+      <li>Invoke a skill by its slash command name</li>
     </ol>
 
+    <h3>Example Claude Code invocations</h3>
+    <p>Run functional test cases against a live staging URL:</p>
+    <pre><code>/test-cases https://staging.myapp.com/login</code></pre>
+
+    <p>Execute negative / security tests against an API endpoint:</p>
+    <pre><code>/negative-testing https://api.myapp.com/v1/users</code></pre>
+
+    <p>Run edge-case exploration on a checkout flow:</p>
+    <pre><code>/edge-cases https://staging.myapp.com/checkout</code></pre>
+
+    <p>Review a file for security and correctness issues:</p>
+    <pre><code>/code-review src/middleware/auth.ts</code></pre>
+
+    <p>Validate API contracts against the OpenAPI spec:</p>
+    <pre><code>/api-contract-testing https://api.myapp.com/v1</code></pre>
+
+    <p>Evaluate LLM output quality for an AI-powered feature:</p>
+    <pre><code>/llm-evals https://staging.myapp.com/ai-summary</code></pre>
+
+    <p>Generate structured test data for a data-heavy form:</p>
+    <pre><code>/test-datasets https://staging.myapp.com/onboarding</code></pre>
+
+    <p>Run a STRIDE risk analysis over an entire feature area:</p>
+    <pre><code>/risk-analysis https://staging.myapp.com/payments</code></pre>
+
+    <p>Kick off a full test plan strategy for an epic:</p>
+    <pre><code>/test-plan https://staging.myapp.com</code></pre>
+
+    <p>Combine multiple skills in one session — start with the plan, then drill down:</p>
+    <pre><code>/test-plan https://staging.myapp.com
+/test-cases https://staging.myapp.com/dashboard
+/negative-testing https://staging.myapp.com/dashboard</code></pre>
+  </div>
+
+  <div class="card">
     <h3>With Cursor</h3>
     <ol>
       <li>Download the skill file(s)</li>
       <li>Place them in <code>.cursor/skills/</code> inside your project</li>
-      <li>Invoke via Cursor's agent commands</li>
+      <li>Open Cursor's agent chat and type <code>/</code> to see available skills</li>
+      <li>Select the skill and pass a URL or describe the area to test</li>
     </ol>
+    <p>Example — running edge-case analysis from Cursor's agent panel:</p>
+    <pre><code>/edge-cases test the profile settings page at https://staging.myapp.com/settings</code></pre>
 
     <h3>With any AI agent</h3>
     <p>Copy the skill file content and paste it as context/instructions for your AI coding agent. The structured format works with any agent that accepts markdown instructions.</p>
+    <pre><code>Use the skill instructions below to test the signup flow at
+https://staging.myapp.com/signup. Report each test case result
+as PASS, FAIL, or SKIP with a one-line reason.
+
+[paste skill file content here]</code></pre>
   </div>
 
   <h2>Tips</h2>
   <ul>
+    <li><strong>Add a PAT for private repos</strong> — without a token, skiller can only read what the browser renders. A PAT unlocks the full diff, CI status, and file tree via the API.</li>
+    <li><strong>Navigate to a PR/MR for best results</strong> — repo root pages produce broad skills; PR/MR pages produce targeted ones with code-aware recommendations.</li>
     <li><strong>Add context</strong> — use the "Additional context" field to tell skiller about your tech stack (e.g., "React frontend, Node.js API, PostgreSQL"). This improves test relevance.</li>
     <li><strong>Include comments</strong> — Jira comments often contain edge cases and clarifications the description misses.</li>
     <li><strong>Start with Standard depth</strong> — upgrade to Deep only for critical or security-sensitive features.</li>
@@ -173,11 +317,17 @@
 
   <h2>Troubleshooting</h2>
   <div class="card">
-    <h3>Story not detected</h3>
-    <p>Make sure you're on a Jira Cloud page (<code>*.atlassian.net/browse/KEY-123</code>). Click "Check current tab" to retry. If it still doesn't work, use "Generate from text" instead.</p>
+    <h3>Page not detected</h3>
+    <p>Make sure you're on a supported page (Jira Cloud <code>*.atlassian.net/browse/KEY-123</code>, GitHub PR/Issue/repo, or GitLab MR/Issue/repo). Click "Check current tab" to retry. If it still doesn't work, use "Generate from text" instead.</p>
+
+    <h3>GitHub / GitLab context is empty or incomplete</h3>
+    <p>Add a PAT in Settings for the relevant platform. Without a token, skiller falls back to DOM extraction which may miss the full diff or file content. After adding the PAT, click "Check current tab" to re-fetch.</p>
+
+    <h3>PAT test fails</h3>
+    <p>Ensure your token has the correct scopes: GitHub needs <code>contents</code> + <code>pull_requests</code> (read); GitLab needs <code>read_api</code>. Check that the token hasn't expired.</p>
 
     <h3>Generation fails</h3>
-    <p>Check your API key in Settings. Make sure you have credits/quota with your provider. Try switching to a different model.</p>
+    <p>Check your AI provider API key in Settings. Make sure you have credits/quota with your provider. Try switching to a different model.</p>
 
     <h3>Truncated output</h3>
     <p>If a skill file appears cut off, switch to <strong>Standard</strong> depth or use a model with higher output limits. skiller shows warnings when truncation is detected.</p>
@@ -187,6 +337,6 @@
   </div>
 
   <h2>Data &amp; Privacy</h2>
-  <p>Your API key is encrypted and stored locally in your browser. Story data is sent only to your chosen AI provider (Anthropic or OpenAI) for generation. No data is sent to skiller's servers — there are no skiller servers. See the <a href="privacypolicy.html">Privacy Policy</a> for details.</p>
+  <p>Your API keys and PATs are encrypted and stored locally in your browser. Story, PR, MR, and file content is sent only to your chosen AI provider (Anthropic, OpenAI, or Google Gemini) for generation. No data is sent to skiller's servers — there are no skiller servers. See the <a href="privacypolicy.html">Privacy Policy</a> for details.</p>
 </body>
 </html>

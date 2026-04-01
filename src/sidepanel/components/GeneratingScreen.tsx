@@ -20,7 +20,7 @@ export default function GeneratingScreen({
 
   const doneCount = enabledFiles.filter((f) => f.status === 'done' || f.status === 'error').length;
   const totalCount = enabledFiles.length;
-  const activeFile = enabledFiles.find((f) => f.status === 'generating');
+  const activeFile = enabledFiles.find((f) => f.status === 'generating' || f.status === 'repairing');
   const progress = totalCount > 0 ? (doneCount / totalCount) * 100 : 0;
 
   return (
@@ -45,7 +45,7 @@ export default function GeneratingScreen({
         <div className="flex items-center justify-between mt-1.5">
           {activeFile ? (
             <p className="text-[10px] text-amber-400 animate-pulse">
-              Generating {SKILL_LABELS[activeFile.type]}…
+              {activeFile.status === 'repairing' ? 'Improving' : 'Generating'} {SKILL_LABELS[activeFile.type] ?? activeFile.label ?? activeFile.type}…
             </p>
           ) : (
             <span />
@@ -73,8 +73,26 @@ export default function GeneratingScreen({
   );
 }
 
+function QualityBadge({ score }: { score: number }) {
+  const color = score >= 9
+    ? 'text-green-400 bg-green-500/10 border-green-500/30'
+    : score >= 7
+      ? 'text-cyan-400 bg-cyan-500/10 border-cyan-500/30'
+      : score >= 5
+        ? 'text-amber-400 bg-amber-500/10 border-amber-500/30'
+        : 'text-red-400 bg-red-500/10 border-red-500/30';
+  const label = score >= 9 ? '★' : score >= 7 ? '●' : score >= 5 ? '◐' : '○';
+
+  return (
+    <span className={cn('text-[9px] font-mono px-1 py-0.5 rounded border', color)}>
+      {label} {score}/10
+    </span>
+  );
+}
+
 function SkillFileCard({ file }: { file: GeneratedSkillFile }) {
   const isGenerating = file.status === 'generating';
+  const isRepairing = file.status === 'repairing';
   const isDone = file.status === 'done';
   const isError = file.status === 'error';
   const isPending = file.status === 'pending';
@@ -87,6 +105,7 @@ function SkillFileCard({ file }: { file: GeneratedSkillFile }) {
       className={cn(
         'rounded-xl border transition-all',
         isDone ? 'border-green-500/20 bg-green-500/5' : 'border-theme bg-theme-card',
+        isRepairing && 'border-cyan-500/20 bg-cyan-500/5',
         isError && 'border-red-500/20 bg-red-500/5'
       )}
     >
@@ -95,7 +114,7 @@ function SkillFileCard({ file }: { file: GeneratedSkillFile }) {
         <StatusIcon status={file.status} />
         <div className="flex-1 min-w-0">
           <span className="text-[11px] font-semibold text-theme-primary">
-            {SKILL_LABELS[file.type]}
+            {SKILL_LABELS[file.type] ?? file.label ?? file.type}
           </span>
           <span className="text-[10px] font-mono text-theme-muted ml-1.5">
             {file.filename}
@@ -104,7 +123,13 @@ function SkillFileCard({ file }: { file: GeneratedSkillFile }) {
         {isGenerating && (
           <span className="text-[10px] text-theme-muted">{lineCount} lines</span>
         )}
-        {isDone && (
+        {isRepairing && (
+          <span className="text-[10px] text-cyan-400 animate-pulse">improving quality…</span>
+        )}
+        {isDone && file.qualityScore != null && (
+          <QualityBadge score={file.qualityScore} />
+        )}
+        {isDone && !file.qualityScore && (
           <span className="text-[10px] text-green-400">
             ✓ {displayContent.split('\n').length} lines
           </span>
@@ -122,6 +147,15 @@ function SkillFileCard({ file }: { file: GeneratedSkillFile }) {
         </div>
       )}
 
+      {/* Repairing notice */}
+      {isRepairing && (
+        <div className="px-3 py-2">
+          <p className="text-[10px] text-cyan-400/80">
+            Score {file.qualityScore}/10 — auto-repairing to improve structure and depth…
+          </p>
+        </div>
+      )}
+
       {isPending && (
         <div className="px-3 py-3 flex items-center gap-2">
           <div className="w-4 h-1 bg-theme-hover rounded animate-shimmer flex-1" />
@@ -134,6 +168,13 @@ function SkillFileCard({ file }: { file: GeneratedSkillFile }) {
           <p className="text-[10px] text-red-400">
             {file.errorMessage ?? 'Generation failed — check API key and try again'}
           </p>
+        </div>
+      )}
+
+      {/* Repaired badge */}
+      {isDone && file.repaired && (
+        <div className="px-3 py-1 border-t border-theme">
+          <p className="text-[9px] text-cyan-400/60">Auto-repaired for quality</p>
         </div>
       )}
     </div>
@@ -155,6 +196,13 @@ function StatusIcon({ status }: { status: GeneratedSkillFile['status'] }) {
     return (
       <div className="w-4 h-4 rounded-full bg-red-500/20 border border-red-500/40 flex items-center justify-center shrink-0">
         <span className="text-[8px] text-red-400 font-bold">!</span>
+      </div>
+    );
+  }
+
+  if (status === 'repairing') {
+    return (
+      <div className="w-4 h-4 rounded-full border border-cyan-500/40 flex items-center justify-center shrink-0 animate-spin" style={{ borderTopColor: '#06b6d4' }}>
       </div>
     );
   }

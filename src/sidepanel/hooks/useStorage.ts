@@ -8,6 +8,9 @@ async function decryptSettings(stored: AppSettings): Promise<AppSettings> {
     ...stored,
     anthropicApiKey: await decryptValue(stored.anthropicApiKey),
     openaiApiKey: await decryptValue(stored.openaiApiKey),
+    geminiApiKey: await decryptValue(stored.geminiApiKey ?? ''),
+    githubPat: await decryptValue(stored.githubPat ?? ''),
+    gitlabPat: await decryptValue(stored.gitlabPat ?? ''),
   };
 }
 
@@ -16,6 +19,9 @@ async function encryptSettings(settings: AppSettings): Promise<AppSettings> {
     ...settings,
     anthropicApiKey: await encryptValue(settings.anthropicApiKey),
     openaiApiKey: await encryptValue(settings.openaiApiKey),
+    geminiApiKey: await encryptValue(settings.geminiApiKey),
+    githubPat: await encryptValue(settings.githubPat),
+    gitlabPat: await encryptValue(settings.gitlabPat),
   };
 }
 

@@ -57,11 +57,11 @@
 </head>
 <body>
   <h1>Privacy Policy</h1>
-  <p class="subtitle">skiller Chrome Extension — Last updated: March 2026</p>
+  <p class="subtitle">skiller Chrome Extension — Last updated: April 2026</p>
 
   <h2>Summary</h2>
   <div class="card">
-    <p><strong>skiller does not collect, store, or transmit any of your data to its own servers.</strong> There are no skiller servers. All processing happens locally in your browser or via direct API calls to your chosen AI provider.</p>
+    <p><strong>skiller does not collect, store, or transmit any of your data to its own servers.</strong> There are no skiller servers. All processing happens locally in your browser or via direct API calls to the services you configure (your chosen AI provider, and optionally GitHub or GitLab via a Personal Access Token you supply).</p>
   </div>
 
   <h2>What data does skiller access?</h2>
@@ -74,13 +74,37 @@
         <td>Jira issue content (title, description, labels, comments)</td>
         <td>Extracted from the current Jira page to generate QA skill files</td>
         <td>Browser memory only (not persisted beyond the session, except history)</td>
-        <td>Your AI provider (Anthropic or OpenAI) when you click "Generate"</td>
+        <td>Your AI provider when you click "Generate"</td>
       </tr>
       <tr>
-        <td>API keys (Anthropic or OpenAI)</td>
+        <td>GitHub PR / Issue / file / repo content</td>
+        <td>Extracted from the current GitHub page (via DOM and optionally the GitHub REST API) to generate context-aware skill files</td>
+        <td>Browser memory only (not persisted beyond the session, except history)</td>
+        <td>Your AI provider when you click "Generate"; GitHub REST API to fetch diff/files (only when a GitHub PAT is configured)</td>
+      </tr>
+      <tr>
+        <td>GitLab MR / Issue / file / repo content</td>
+        <td>Extracted from the current GitLab page (via DOM and optionally the GitLab REST API v4) to generate context-aware skill files</td>
+        <td>Browser memory only (not persisted beyond the session, except history)</td>
+        <td>Your AI provider when you click "Generate"; GitLab REST API to fetch diff/files (only when a GitLab PAT is configured)</td>
+      </tr>
+      <tr>
+        <td>AI provider API key (Anthropic, OpenAI, or Google Gemini)</td>
         <td>Authenticate with your AI provider to generate skill files</td>
         <td>Encrypted in chrome.storage.local (AES-256-GCM)</td>
         <td>Your AI provider only, via HTTPS</td>
+      </tr>
+      <tr>
+        <td>GitHub Personal Access Token (optional)</td>
+        <td>Authenticate with the GitHub REST API to fetch richer PR/file context for private or large repositories</td>
+        <td>Encrypted in chrome.storage.local (AES-256-GCM)</td>
+        <td>GitHub REST API (<code>api.github.com</code>) only, via HTTPS</td>
+      </tr>
+      <tr>
+        <td>GitLab Personal Access Token (optional)</td>
+        <td>Authenticate with the GitLab REST API to fetch richer MR/file context</td>
+        <td>Encrypted in chrome.storage.local (AES-256-GCM)</td>
+        <td>GitLab REST API (<code>gitlab.com/api/v4</code>) only, via HTTPS</td>
       </tr>
       <tr>
         <td>Generated skill files</td>
@@ -89,7 +113,7 @@
         <td>Nobody — stays in your browser</td>
       </tr>
       <tr>
-        <td>Extension settings (model, theme, depth preferences)</td>
+        <td>Extension settings (model, theme, depth preferences, templates, custom skills)</td>
         <td>Remember your preferences</td>
         <td>chrome.storage.local</td>
         <td>Nobody</td>
@@ -99,20 +123,36 @@
 
   <h2>What data does skiller NOT access?</h2>
   <ul>
-    <li>Your Jira credentials or session tokens</li>
-    <li>Other browser tabs or browsing history</li>
+    <li>Your Jira, GitHub, or GitLab credentials or session passwords</li>
+    <li>Other browser tabs or your browsing history</li>
     <li>Files on your computer</li>
     <li>Your identity, email, or personal information</li>
-    <li>Any data from non-Jira websites</li>
+    <li>Content from pages you haven't actively opened in skiller</li>
+    <li>Any repository content beyond what is needed to generate skills for the currently active page</li>
   </ul>
 
-  <h2>Third-party services</h2>
-  <p>skiller sends data to <strong>one</strong> third party: the AI provider you choose in Settings.</p>
+  <h2>GitHub and GitLab API access</h2>
+  <p>When you provide a Personal Access Token (PAT), skiller uses it to call the GitHub or GitLab REST API <strong>only for the repository corresponding to the page you are currently viewing</strong>. Specifically, it may fetch:</p>
   <ul>
-    <li><strong>Anthropic</strong> — if you select Anthropic as your provider, your Jira story content is sent to <code>api.anthropic.com</code> to generate skill files. See <a href="https://www.anthropic.com/privacy" target="_blank" rel="noopener">Anthropic's Privacy Policy</a>.</li>
-    <li><strong>OpenAI</strong> — if you select OpenAI, content is sent to <code>api.openai.com</code>. See <a href="https://openai.com/policies/privacy-policy" target="_blank" rel="noopener">OpenAI's Privacy Policy</a>.</li>
+    <li>PR/MR diff and changed file list</li>
+    <li>Pipeline/CI status</li>
+    <li>Repository file tree (up to 100 entries)</li>
+    <li>Raw content of up to 8 core source files (e.g. <code>src/index.ts</code>, <code>src/app.ts</code>)</li>
+    <li>Config files such as <code>package.json</code>, <code>.github/workflows/*.yml</code>, <code>.gitlab-ci.yml</code>, or an OpenAPI spec if present</li>
   </ul>
-  <p>Both providers receive only the data necessary to generate skill files: the story/text content you provide and your API key for authentication. skiller does not send analytics, telemetry, or tracking data to any service.</p>
+  <p>This data is used in-memory to build the prompt sent to your AI provider. It is not persisted to storage beyond the current generation history entry.</p>
+  <p>Without a PAT, skiller falls back to DOM extraction using the browser's rendered page content and, where available, the browser's existing authenticated session cookies.</p>
+
+  <h2>Third-party services</h2>
+  <p>skiller sends data to the AI provider you choose in Settings, and optionally to GitHub or GitLab if you supply a PAT.</p>
+  <ul>
+    <li><strong>Anthropic</strong> — story/PR/MR/file content is sent to <code>api.anthropic.com</code>. See <a href="https://www.anthropic.com/privacy" target="_blank" rel="noopener">Anthropic's Privacy Policy</a>.</li>
+    <li><strong>OpenAI</strong> — content is sent to <code>api.openai.com</code>. See <a href="https://openai.com/policies/privacy-policy" target="_blank" rel="noopener">OpenAI's Privacy Policy</a>.</li>
+    <li><strong>Google Gemini</strong> — content is sent to <code>generativelanguage.googleapis.com</code>. See <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google's Privacy Policy</a>.</li>
+    <li><strong>GitHub REST API</strong> (<code>api.github.com</code>) — repository context is fetched when a GitHub PAT is configured. See <a href="https://docs.github.com/en/site-policy/privacy-policies/github-privacy-statement" target="_blank" rel="noopener">GitHub's Privacy Statement</a>.</li>
+    <li><strong>GitLab REST API</strong> (<code>gitlab.com</code>) — repository context is fetched when a GitLab PAT is configured. See <a href="https://about.gitlab.com/privacy/" target="_blank" rel="noopener">GitLab's Privacy Policy</a>.</li>
+  </ul>
+  <p>skiller does not send analytics, telemetry, or tracking data to any service.</p>
 
   <h2>Permissions explained</h2>
   <table>
@@ -122,11 +162,11 @@
     <tbody>
       <tr>
         <td><code>activeTab</code></td>
-        <td>Read the current Jira page to extract story details when you click the extension</td>
+        <td>Read the current Jira, GitHub, or GitLab page to extract story/PR/MR/file details when you open the extension</td>
       </tr>
       <tr>
         <td><code>storage</code></td>
-        <td>Save your settings, API keys (encrypted), and generation history locally</td>
+        <td>Save your settings, API keys and PATs (encrypted), and generation history locally</td>
       </tr>
       <tr>
         <td><code>sidePanel</code></td>
@@ -134,14 +174,22 @@
       </tr>
       <tr>
         <td><code>scripting</code></td>
-        <td>Inject the content script into Jira pages to extract story data</td>
+        <td>Inject the content script into Jira, GitHub, and GitLab pages to extract context data</td>
       </tr>
       <tr>
         <td><code>host_permissions: *.atlassian.net</code></td>
-        <td>Access Jira Cloud pages and REST API for story extraction</td>
+        <td>Access Jira Cloud pages for story extraction</td>
       </tr>
       <tr>
-        <td><code>host_permissions: api.anthropic.com, api.openai.com</code></td>
+        <td><code>host_permissions: github.com, api.github.com</code></td>
+        <td>Extract context from GitHub pages and call the GitHub REST API (when a PAT is configured)</td>
+      </tr>
+      <tr>
+        <td><code>host_permissions: gitlab.com</code></td>
+        <td>Extract context from GitLab pages and call the GitLab REST API (when a PAT is configured)</td>
+      </tr>
+      <tr>
+        <td><code>host_permissions: api.anthropic.com, api.openai.com, generativelanguage.googleapis.com</code></td>
         <td>Make API calls to your chosen AI provider for skill file generation</td>
       </tr>
     </tbody>
@@ -149,24 +197,26 @@
 
   <h2>Data retention</h2>
   <ul>
-    <li><strong>API keys</strong> — stored until you clear them in Settings or uninstall the extension</li>
+    <li><strong>AI provider API keys and PATs</strong> — stored until you clear them in Settings or uninstall the extension</li>
     <li><strong>Generation history</strong> — last 20 entries stored locally; cleared via the History screen or on uninstall</li>
-    <li><strong>Session data</strong> — Jira story data from the current session is not persisted after you close the side panel</li>
+    <li><strong>Session data</strong> — story/PR/MR/file content from the current session is not persisted after you close the side panel (beyond the history entry)</li>
+    <li><strong>Templates and custom skills</strong> — stored locally until you delete them in Settings or uninstall the extension</li>
   </ul>
 
   <h2>Security</h2>
   <ul>
-    <li>API keys are encrypted using AES-256-GCM before storage</li>
+    <li>All API keys and PATs are encrypted using AES-256-GCM before storage in <code>chrome.storage.local</code></li>
     <li>All API calls use HTTPS</li>
-    <li>No data leaves your browser except API calls to your chosen provider</li>
-    <li>The extension has no backend server, database, or analytics</li>
+    <li>No data leaves your browser except API calls to your chosen AI provider and the optional GitHub/GitLab REST API</li>
+    <li>The extension has no backend server, database, or analytics pipeline</li>
+    <li>PAT validation calls (the "Test" button in Settings) are made directly from your browser to the respective API — no proxy involved</li>
   </ul>
 
   <h2>Your rights</h2>
   <p>Since all data is stored locally in your browser, you have full control:</p>
   <ul>
-    <li><strong>View</strong> — check Settings to see stored API keys and preferences</li>
-    <li><strong>Delete</strong> — clear history, remove API keys, or uninstall the extension to remove all data</li>
+    <li><strong>View</strong> — check Settings to see stored API keys, PATs, templates, and preferences</li>
+    <li><strong>Delete</strong> — clear history, remove API keys/PATs, delete templates, or uninstall the extension to remove all data</li>
     <li><strong>Export</strong> — download generated skill files at any time</li>
   </ul>
 

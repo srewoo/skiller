@@ -18,17 +18,19 @@ export default function IdleScreen({ onRefresh, onManualEntry, onHistory }: Idle
       </div>
 
       <h2 className="text-sm font-semibold text-theme-primary mb-2">
-        No Jira story detected
+        No story detected
       </h2>
-      <p className="text-xs text-theme-muted leading-relaxed max-w-[220px] mb-6">
-        Navigate to a Jira issue page on{' '}
-        <span className="text-theme-secondary">*.atlassian.net/browse/</span> to get started.
+      <p className="text-xs text-theme-muted leading-relaxed max-w-[240px] mb-6">
+        Navigate to a{' '}
+        <span className="text-theme-secondary">Jira issue</span>,{' '}
+        <span className="text-theme-secondary">GitHub PR / issue</span>, or{' '}
+        <span className="text-theme-secondary">GitLab MR</span> to get started.
       </p>
 
       {/* Steps */}
       <div className="w-full max-w-[260px] space-y-2 mb-8">
         {[
-          { num: '1', label: 'Open a Jira story or epic' },
+          { num: '1', label: 'Open a Jira, GitHub, or GitLab page' },
           { num: '2', label: 'skiller detects it automatically' },
           { num: '3', label: 'Generate agent-ready skill files' },
         ].map((step) => (
