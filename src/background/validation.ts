@@ -158,6 +158,78 @@ const CATEGORY_CHECKS: Record<string, CategoryChecker> = {
     }
     return penalty;
   },
+
+  performance: (content, _lower, issues) => {
+    let penalty = 0;
+    if (!/PT-\d{3}/i.test(content)) {
+      issues.push('performance:no_pt_format');
+      penalty += 0.5;
+    }
+    // Must specify SLO numbers — p50/p95/p99 or rps/throughput
+    if (!/p9[59]|p50|percentile|throughput|req\/s|rps/i.test(content)) {
+      issues.push('performance:no_slo_metrics');
+      penalty += 0.5;
+    }
+    // Must cover at least one realistic load profile
+    if (!/smoke|load|stress|soak|spike|ramping/i.test(content)) {
+      issues.push('performance:no_load_profile');
+      penalty += 0.3;
+    }
+    // Must reference a real tool (k6, Artillery, JMeter, Gatling, Locust)
+    if (!/k6|artillery|jmeter|gatling|locust/i.test(content)) {
+      issues.push('performance:no_tool_reference');
+      penalty += 0.3;
+    }
+    return penalty;
+  },
+
+  accessibility: (content, _lower, issues) => {
+    let penalty = 0;
+    if (!/A11Y-\d{3}/i.test(content)) {
+      issues.push('accessibility:no_a11y_format');
+      penalty += 0.5;
+    }
+    // Must reference WCAG (any version) or a specific success criterion
+    if (!/WCAG|success criterion|\d\.\d\.\d/i.test(content)) {
+      issues.push('accessibility:no_wcag_reference');
+      penalty += 0.5;
+    }
+    // Must mention a real audit tool
+    if (!/axe|lighthouse|pa11y|wave|nvda|voiceover|talkback|jaws/i.test(content)) {
+      issues.push('accessibility:no_audit_tool');
+      penalty += 0.3;
+    }
+    // Must cover keyboard + screen-reader paths, not just automated scans
+    if (!/keyboard/i.test(content) || !/screen.?reader|aria/i.test(content)) {
+      issues.push('accessibility:no_keyboard_or_sr_coverage');
+      penalty += 0.3;
+    }
+    return penalty;
+  },
+
+  visual: (content, _lower, issues) => {
+    let penalty = 0;
+    if (!/VR-\d{3}/i.test(content)) {
+      issues.push('visual:no_vr_format');
+      penalty += 0.5;
+    }
+    // Must specify a tool (Playwright, Percy, Chromatic, Loki, BackstopJS, Storybook)
+    if (!/playwright|percy|chromatic|loki|backstop|storybook|pixelmatch|reg-suit/i.test(content)) {
+      issues.push('visual:no_tool_reference');
+      penalty += 0.5;
+    }
+    // Must specify viewport(s) explicitly (e.g. 1280x800, 375x667)
+    if (!/\d{3,4}\s*[x×]\s*\d{3,4}|viewport/i.test(content)) {
+      issues.push('visual:no_viewport_matrix');
+      penalty += 0.3;
+    }
+    // Must define a diff threshold
+    if (!/threshold|diff.*%|maxDiffPixel|tolerance|baseline/i.test(content)) {
+      issues.push('visual:no_diff_threshold');
+      penalty += 0.3;
+    }
+    return penalty;
+  },
 };
 
 // Map SkillType to category for category-specific checks
@@ -173,6 +245,9 @@ const SKILL_CATEGORY: Record<SkillType, string> = {
   'integration-testing': 'integration',
   'code-review': 'code-review',
   'regression-testing': 'testing',
+  'performance-testing': 'performance',
+  'accessibility-testing': 'accessibility',
+  'visual-regression': 'visual',
 };
 
 // ── Main validator ───────────────────────────────────────────────────────────

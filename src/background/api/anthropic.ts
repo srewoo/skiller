@@ -1,5 +1,6 @@
 import type { AppSettings } from '../../shared/types';
 import type { SkillType } from '../../shared/types';
+import { withRetry, RateLimitError } from './retry';
 
 export async function callAnthropic(
   settings: AppSettings,
@@ -7,30 +8,38 @@ export async function callAnthropic(
   signal?: AbortSignal,
   maxTokens = 2048
 ): Promise<string> {
-  const resp = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': settings.anthropicApiKey,
-      'anthropic-version': '2023-06-01',
-    },
-    body: JSON.stringify({
-      model: settings.model,
-      max_tokens: maxTokens,
-      messages: [{ role: 'user', content: prompt }],
-    }),
-    signal: signal ?? AbortSignal.timeout(60_000),
-  });
+  return withRetry('anthropic', async () => {
+    const resp = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': settings.anthropicApiKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model: settings.model,
+        max_tokens: maxTokens,
+        messages: [{ role: 'user', content: prompt }],
+      }),
+      signal: signal ?? AbortSignal.timeout(60_000),
+    });
 
-  if (!resp.ok) {
-    const err = await resp.text();
-    throw new Error(formatAnthropicError(resp.status, err));
-  }
+    if (!resp.ok) {
+      const body = await resp.text();
+      const message = formatAnthropicError(resp.status, body);
+      if (resp.status === 429 || resp.status === 529 || resp.status === 503) {
+        throw new RateLimitError(message, resp.status);
+      }
+      const err = new Error(message) as Error & { status?: number };
+      err.status = resp.status;
+      throw err;
+    }
 
-  const data = (await resp.json()) as {
-    content: Array<{ type: string; text: string }>;
-  };
-  return data.content[0]?.text ?? '';
+    const data = (await resp.json()) as {
+      content: Array<{ type: string; text: string }>;
+    };
+    return data.content[0]?.text ?? '';
+  }, signal);
 }
 
 export async function streamAnthropic(
@@ -42,79 +51,88 @@ export async function streamAnthropic(
   depth: 'Shallow' | 'Standard' | 'Deep' = 'Standard'
 ): Promise<{ inputTokens: number; outputTokens: number }> {
   const maxTokensByDepth = { Shallow: 4096, Standard: 8192, Deep: 16384 };
-  const resp = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': settings.anthropicApiKey,
-      'anthropic-version': '2023-06-01',
-    },
-    body: JSON.stringify({
-      model: settings.model,
-      max_tokens: maxTokensByDepth[depth],
-      stream: true,
-      messages: [{ role: 'user', content: prompt }],
-    }),
-    signal,
-  });
 
-  if (!resp.ok) {
-    const err = await resp.text();
-    throw new Error(formatAnthropicError(resp.status, err));
-  }
+  return withRetry('anthropic', async () => {
+    const resp = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': settings.anthropicApiKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model: settings.model,
+        max_tokens: maxTokensByDepth[depth],
+        stream: true,
+        messages: [{ role: 'user', content: prompt }],
+      }),
+      signal,
+    });
 
-  const reader = resp.body?.getReader();
-  if (!reader) throw new Error('No response body');
+    if (!resp.ok) {
+      const body = await resp.text();
+      const message = formatAnthropicError(resp.status, body);
+      if (resp.status === 429 || resp.status === 529 || resp.status === 503) {
+        throw new RateLimitError(message, resp.status);
+      }
+      const err = new Error(message) as Error & { status?: number };
+      err.status = resp.status;
+      throw err;
+    }
 
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let inputTokens = 0;
-  let outputTokens = 0;
+    const reader = resp.body?.getReader();
+    if (!reader) throw new Error('No response body');
 
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let inputTokens = 0;
+    let outputTokens = 0;
 
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
 
-      for (const line of lines) {
-        if (!line.startsWith('data: ')) continue;
-        const data = line.slice(6).trim();
-        if (data === '[DONE]') continue;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
 
-        try {
-          const event = JSON.parse(data) as {
-            type: string;
-            delta?: { type: string; text: string };
-            usage?: { output_tokens: number };
-            message?: { usage: { input_tokens: number; output_tokens: number } };
-          };
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue;
+          const data = line.slice(6).trim();
+          if (data === '[DONE]') continue;
 
-          if (event.type === 'message_start' && event.message?.usage) {
-            inputTokens = event.message.usage.input_tokens;
+          try {
+            const event = JSON.parse(data) as {
+              type: string;
+              delta?: { type: string; text: string };
+              usage?: { output_tokens: number };
+              message?: { usage: { input_tokens: number; output_tokens: number } };
+            };
+
+            if (event.type === 'message_start' && event.message?.usage) {
+              inputTokens = event.message.usage.input_tokens;
+            }
+            if (event.type === 'message_delta' && event.usage?.output_tokens) {
+              outputTokens = event.usage.output_tokens;
+            }
+            if (event.type === 'content_block_delta' && event.delta?.text) {
+              chrome.runtime.sendMessage({
+                type: 'SKILL_STREAM_CHUNK',
+                payload: { skill: skillType, filename, chunk: event.delta.text, reset: false },
+              });
+            }
+          } catch {
+            // Skip malformed SSE events
           }
-          if (event.type === 'message_delta' && event.usage?.output_tokens) {
-            outputTokens = event.usage.output_tokens;
-          }
-          if (event.type === 'content_block_delta' && event.delta?.text) {
-            chrome.runtime.sendMessage({
-              type: 'SKILL_STREAM_CHUNK',
-              payload: { skill: skillType, filename, chunk: event.delta.text, reset: false },
-            });
-          }
-        } catch {
-          // Skip malformed SSE events
         }
       }
+    } finally {
+      reader.releaseLock();
     }
-  } finally {
-    reader.releaseLock();
-  }
 
-  return { inputTokens, outputTokens };
+    return { inputTokens, outputTokens };
+  }, signal);
 }
 
 function formatAnthropicError(status: number, body: string): string {

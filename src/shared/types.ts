@@ -95,11 +95,15 @@ export type SkillType =
   | 'dataset-generation'
   | 'risk-analysis'
   | 'test-plan'
-  // Code-aware (new)
+  // Code-aware
   | 'api-contract-testing'
   | 'integration-testing'
   | 'code-review'
-  | 'regression-testing';
+  | 'regression-testing'
+  // Specialised (story- or code-driven)
+  | 'performance-testing'
+  | 'accessibility-testing'
+  | 'visual-regression';
 
 // ── Generated Files ─────────────────────────────────────────────────────────
 

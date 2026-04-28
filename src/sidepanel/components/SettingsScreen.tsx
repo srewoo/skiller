@@ -31,6 +31,29 @@ export default function SettingsScreen({
   const [githubResult, setGithubResult] = useState<{ ok: boolean; user?: string } | null>(null);
   const [testingGitlab, setTestingGitlab] = useState(false);
   const [gitlabResult, setGitlabResult] = useState<{ ok: boolean; user?: string } | null>(null);
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [diagnostics, setDiagnostics] = useState<{
+    entries: Array<{ id: string; ts: string; level: string; event: string; message?: string; durationMs?: number; provider?: string; skill?: string }>;
+    aggregates: { totalEvents: number; errors: number; avgLatencyMs: number; totalInputTokens: number; totalOutputTokens: number; byProvider: Record<string, { calls: number; errors: number; avgLatencyMs: number }> };
+  } | null>(null);
+
+  const loadDiagnostics = async () => {
+    try {
+      const resp = await chrome.runtime.sendMessage({ type: 'GET_TELEMETRY' }) as
+        | { success: boolean; data?: typeof diagnostics }
+        | undefined;
+      if (resp?.success && resp.data) setDiagnostics(resp.data);
+    } catch {
+      setDiagnostics({ entries: [], aggregates: { totalEvents: 0, errors: 0, avgLatencyMs: 0, totalInputTokens: 0, totalOutputTokens: 0, byProvider: {} } });
+    }
+  };
+
+  const clearDiagnostics = async () => {
+    try {
+      await chrome.runtime.sendMessage({ type: 'CLEAR_TELEMETRY' });
+      await loadDiagnostics();
+    } catch { /* ignore */ }
+  };
 
   const models = form.provider === 'anthropic'
     ? ANTHROPIC_MODELS
@@ -401,6 +424,83 @@ export default function SettingsScreen({
             }
           )}
         </div>
+      </Section>
+
+      {/* Section: Diagnostics */}
+      <Section title="Diagnostics">
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => {
+              const next = !showDiagnostics;
+              setShowDiagnostics(next);
+              if (next) void loadDiagnostics();
+            }}
+            className="text-[10px] px-2.5 py-1 rounded border border-theme text-theme-muted hover:text-theme-primary hover:border-theme-hover transition-colors"
+          >
+            {showDiagnostics ? 'Hide' : 'View telemetry'}
+          </button>
+          {showDiagnostics && (
+            <button
+              onClick={clearDiagnostics}
+              className="text-[10px] px-2.5 py-1 rounded border border-theme text-theme-muted hover:text-red-400 hover:border-red-400/40 transition-colors"
+            >
+              Clear
+            </button>
+          )}
+          {showDiagnostics && (
+            <button
+              onClick={loadDiagnostics}
+              className="text-[10px] px-2.5 py-1 rounded border border-theme text-theme-muted hover:text-theme-primary hover:border-theme-hover transition-colors"
+            >
+              Refresh
+            </button>
+          )}
+        </div>
+        {showDiagnostics && diagnostics && (
+          <div className="mt-2 space-y-2">
+            <div className="grid grid-cols-2 gap-2 text-[10px] text-theme-muted">
+              <div>Total events: <span className="text-theme-primary">{diagnostics.aggregates.totalEvents}</span></div>
+              <div>Errors: <span className="text-red-400">{diagnostics.aggregates.errors}</span></div>
+              <div>Avg latency: <span className="text-theme-primary">{diagnostics.aggregates.avgLatencyMs}ms</span></div>
+              <div>Tokens (in/out): <span className="text-theme-primary">{diagnostics.aggregates.totalInputTokens}/{diagnostics.aggregates.totalOutputTokens}</span></div>
+            </div>
+            {Object.entries(diagnostics.aggregates.byProvider).length > 0 && (
+              <div className="text-[10px] text-theme-muted">
+                Per-provider:
+                <ul className="mt-1 space-y-0.5">
+                  {Object.entries(diagnostics.aggregates.byProvider).map(([p, v]) => (
+                    <li key={p} className="font-mono">
+                      {p}: {v.calls} calls, {v.errors} errs, {Math.round(v.avgLatencyMs)}ms avg
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <div className="max-h-60 overflow-y-auto bg-theme-main border border-theme rounded p-2 space-y-1 font-mono text-[9px]">
+              {diagnostics.entries.length === 0 ? (
+                <p className="text-theme-muted">No events yet.</p>
+              ) : (
+                diagnostics.entries.slice().reverse().map((e) => (
+                  <div key={e.id} className={cn(
+                    'border-l-2 pl-1.5',
+                    e.level === 'error' ? 'border-red-500 text-red-400' :
+                    e.level === 'warn' ? 'border-amber-500 text-amber-400' :
+                    'border-theme text-theme-secondary'
+                  )}>
+                    <span className="text-theme-muted">{e.id}</span> {e.event}
+                    {e.skill ? ` · ${e.skill}` : ''}
+                    {e.provider ? ` · ${e.provider}` : ''}
+                    {typeof e.durationMs === 'number' ? ` · ${e.durationMs}ms` : ''}
+                    {e.message ? <div className="text-theme-muted whitespace-pre-wrap">{e.message}</div> : null}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+        <p className="text-[10px] text-theme-muted mt-1">
+          Local-only diagnostic log. Last 200 events. Nothing leaves the browser.
+        </p>
       </Section>
 
       {/* Save */}

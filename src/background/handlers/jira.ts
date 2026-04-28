@@ -23,6 +23,25 @@ export async function handleGetPageContext(payload: {
     try {
       const enriched = await fetchJiraIssueViaAPI(domResult.url, domResult.key);
       if (enriched) {
+        // Step 3: Fetch child work items (Epic children, modern parent links) — these
+        // are NOT in `fields.subtasks`, which only covers the classic subtask relation.
+        try {
+          const children = await fetchChildWorkItems(domResult.url, domResult.key);
+          if (children.length > 0) {
+            // Merge into subtasks so existing prompt machinery picks them up;
+            // de-dupe by key in case the issue has both classic subtasks and children.
+            const existing = new Set(
+              (enriched.subtasks ?? []).map((s) => s.split(':')[0].trim())
+            );
+            const merged = [
+              ...(enriched.subtasks ?? []),
+              ...children.filter((c) => !existing.has(c.split(':')[0].trim())),
+            ];
+            enriched.subtasks = merged;
+          }
+        } catch {
+          /* child fetch failed — fall through with whatever we have */
+        }
         return mergeContexts(domResult, enriched);
       }
     } catch {
@@ -31,6 +50,71 @@ export async function handleGetPageContext(payload: {
   }
 
   return domResult;
+}
+
+/**
+ * Fetch child work items for a parent issue.
+ *
+ * Modern Jira: child has `parent = <KEY>`.
+ * Legacy Jira (Epic-link custom field): `"Epic Link" = <KEY>`.
+ * We try both via JQL OR so either schema works without extra detection.
+ *
+ * Returns up to 50 children formatted as "KEY: summary".
+ */
+async function fetchChildWorkItems(pageUrl: string, parentKey: string): Promise<string[]> {
+  const origin = getJiraSiteOrigin(pageUrl);
+  if (!origin) return [];
+
+  const jql = `parent = ${parentKey} OR "Epic Link" = ${parentKey} ORDER BY created ASC`;
+  const params = new URLSearchParams({
+    jql,
+    // Pull description too so children carry the actual feature spec for Epics
+    fields: 'summary,status,issuetype,description',
+    maxResults: '50',
+  });
+
+  const apiUrl = `${origin}/rest/api/3/search?${params.toString()}`;
+
+  const resp = await fetch(apiUrl, {
+    credentials: 'include',
+    headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(8000),
+  });
+
+  if (!resp.ok) return [];
+
+  const data = await resp.json() as {
+    issues?: Array<{
+      key?: string;
+      fields?: {
+        summary?: string;
+        status?: { name?: string };
+        issuetype?: { name?: string };
+        description?: { content?: Array<{ content?: Array<{ text?: string }> }> } | string;
+      };
+    }>;
+  };
+
+  // Cap per-child description size so we don't blow the prompt budget.
+  const MAX_DESC_PER_CHILD = 1200;
+
+  return (data.issues ?? [])
+    .map((i) => {
+      if (!i.key) return '';
+      const summary = i.fields?.summary ?? '';
+      const status = i.fields?.status?.name;
+      const type = i.fields?.issuetype?.name;
+      const meta = [type, status].filter(Boolean).join(', ');
+      const header = meta ? `${i.key}: ${summary} (${meta})` : `${i.key}: ${summary}`;
+
+      const desc = extractTextFromADF(i.fields?.description).trim();
+      if (!desc) return header;
+      const trimmed = desc.length > MAX_DESC_PER_CHILD
+        ? desc.slice(0, MAX_DESC_PER_CHILD) + '… [truncated]'
+        : desc;
+      return `${header}\n${trimmed}`;
+    })
+    .filter(Boolean);
 }
 
 // Extract Jira site origin from a Jira URL

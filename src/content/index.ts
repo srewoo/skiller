@@ -210,16 +210,55 @@ function tryNotify(): void {
 // Run on initial load
 tryNotify();
 
-// Also run after dynamic navigation (Jira is a SPA)
+// ─── SPA navigation watcher (debounced + cleaned up on unload) ───────────────
+//
+// Jira is a heavy SPA — without a debounce the MutationObserver fires hundreds
+// of times per second during a route change, queuing redundant tryNotify()
+// calls. We watch only for URL changes and ignore everything else.
+
 let lastUrl = window.location.href;
-const observer = new MutationObserver(() => {
-  if (window.location.href !== lastUrl) {
-    lastUrl = window.location.href;
-    // Wait for Jira to render the new issue
-    setTimeout(tryNotify, 1500);
-  }
-});
+let urlChangeTimer: number | undefined;
+const URL_CHECK_DEBOUNCE_MS = 250;
+const NOTIFY_DELAY_MS = 1500; // wait for Jira to render the new issue
+
+function scheduleUrlCheck(): void {
+  if (urlChangeTimer !== undefined) return; // already scheduled
+  urlChangeTimer = window.setTimeout(() => {
+    urlChangeTimer = undefined;
+    if (window.location.href !== lastUrl) {
+      lastUrl = window.location.href;
+      window.setTimeout(tryNotify, NOTIFY_DELAY_MS);
+    }
+  }, URL_CHECK_DEBOUNCE_MS);
+}
+
+const observer = new MutationObserver(scheduleUrlCheck);
 observer.observe(document.body, { childList: true, subtree: true });
+
+// History API doesn't fire a popstate for pushState/replaceState — Jira uses both.
+const _origPush = history.pushState.bind(history);
+const _origReplace = history.replaceState.bind(history);
+history.pushState = function (...args: Parameters<typeof history.pushState>) {
+  const r = _origPush(...args);
+  scheduleUrlCheck();
+  return r;
+};
+history.replaceState = function (...args: Parameters<typeof history.replaceState>) {
+  const r = _origReplace(...args);
+  scheduleUrlCheck();
+  return r;
+};
+window.addEventListener('popstate', scheduleUrlCheck);
+
+// Disconnect everything when the page is being unloaded so the observer doesn't
+// keep ticking against a detached document.
+window.addEventListener('pagehide', () => {
+  observer.disconnect();
+  if (urlChangeTimer !== undefined) {
+    window.clearTimeout(urlChangeTimer);
+    urlChangeTimer = undefined;
+  }
+}, { once: true });
 
 // ─── Respond to requests from side panel ─────────────────────────────────────
 

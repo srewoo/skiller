@@ -12,6 +12,9 @@ export const SKILL_LABELS: Record<SkillType, string> = {
   'integration-testing': 'Integration Tests',
   'code-review': 'Code Review',
   'regression-testing': 'Regression Tests',
+  'performance-testing': 'Performance & Load',
+  'accessibility-testing': 'Accessibility (a11y)',
+  'visual-regression': 'Visual Regression',
 };
 
 export const SKILL_DESCRIPTIONS: Record<SkillType, string> = {
@@ -26,6 +29,9 @@ export const SKILL_DESCRIPTIONS: Record<SkillType, string> = {
   'integration-testing': 'Cross-service and dependency integration tests',
   'code-review': 'Security, performance, and correctness review checklist',
   'regression-testing': 'Targeted tests to guard against regressions',
+  'performance-testing': 'Load, soak, spike profiles with p95/p99 SLOs',
+  'accessibility-testing': 'WCAG 2.2 AA checks, keyboard, screen reader, contrast',
+  'visual-regression': 'Baseline screenshots, viewport matrix, diff thresholds',
 };
 
 export const SKILL_ICONS: Record<SkillType, string> = {
@@ -40,6 +46,9 @@ export const SKILL_ICONS: Record<SkillType, string> = {
   'integration-testing': '⊕',
   'code-review': '⊘',
   'regression-testing': '↺',
+  'performance-testing': '∿',
+  'accessibility-testing': '♿',
+  'visual-regression': '◐',
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -59,20 +68,21 @@ export const DEFAULT_SETTINGS: AppSettings = {
 };
 
 export const ANTHROPIC_MODELS = [
-  { value: 'claude-opus-4-6', label: 'Claude Opus 4.6' },
+  { value: 'claude-opus-4-7', label: 'Claude Opus 4.7' },
   { value: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6' },
   { value: 'claude-haiku-4-5', label: 'Claude Haiku 4.5' },
 ];
 
 export const OPENAI_MODELS = [
-  { value: 'gpt-4o', label: 'GPT-4o' },
-  { value: 'gpt-4o-mini', label: 'GPT-4o Mini' },
-  { value: 'o3', label: 'o3' },
+  { value: 'gpt-5', label: 'GPT-5' },
+  { value: 'gpt-5-mini', label: 'GPT-5 Mini' },
+  { value: 'gpt-4.1', label: 'GPT-4.1' },
+  { value: 'gpt-4.1-mini', label: 'GPT-4.1 Mini' },
 ];
 
 export const GEMINI_MODELS = [
-  { value: 'gemini-2.5-pro-preview-06-05', label: 'Gemini 2.5 Pro' },
-  { value: 'gemini-2.5-flash-preview-05-20', label: 'Gemini 2.5 Flash' },
+  { value: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
+  { value: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
   { value: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash' },
 ];
 

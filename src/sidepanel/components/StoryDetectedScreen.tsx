@@ -170,10 +170,22 @@ export default function StoryDetectedScreen({
             onChange={onToggleComments}
           />
           <Toggle
-            label="Include linked issues"
-            description={`${story.linkedIssues?.length ?? 0} found`}
+            label="Include related items"
+            description={(() => {
+              // Combine all "related" buckets: classic linked issues (relates-to,
+              // blocks, duplicates, ...) + subtasks + child work items (Epic
+              // children / parent links — merged into subtasks by the handler).
+              const linked = story.linkedIssues?.length ?? 0;
+              const children = story.subtasks?.length ?? 0;
+              const total = linked + children;
+              if (total === 0) return '0 found';
+              const parts: string[] = [];
+              if (linked) parts.push(`${linked} linked`);
+              if (children) parts.push(`${children} child`);
+              return `${total} found (${parts.join(', ')})`;
+            })()}
             checked={includeLinkedIssues}
-            disabled={!story.linkedIssues?.length}
+            disabled={!(story.linkedIssues?.length || story.subtasks?.length)}
             onChange={onToggleLinked}
           />
         </div>
@@ -281,19 +293,30 @@ function Toggle({
       </div>
       <button
         role="switch"
-        aria-checked={checked}
+        aria-checked={!disabled && checked}
         aria-label={label}
         disabled={disabled}
         onClick={() => onChange(!checked)}
         className={`relative w-8 h-[18px] rounded-full transition-colors shrink-0 ${
-          checked && !disabled ? 'bg-indigo-600' : 'bg-theme-hover'
+          disabled
+            ? 'bg-transparent border border-dashed border-theme'
+            : checked
+              ? 'bg-indigo-600'
+              : 'bg-theme-hover'
         } disabled:cursor-not-allowed`}
       >
-        <span
-          className={`absolute top-0.5 w-[14px] h-[14px] rounded-full bg-white shadow transition-transform ${
-            checked && !disabled ? 'translate-x-4' : 'translate-x-0.5'
-          }`}
-        />
+        {/* When disabled (e.g. nothing to include), show a flat dash instead of a
+            knob — distinguishes "n/a" from "off". When enabled, knob position
+            matches the track colour. */}
+        {disabled ? (
+          <span className="absolute inset-0 flex items-center justify-center text-theme-muted text-[10px] leading-none">–</span>
+        ) : (
+          <span
+            className={`absolute top-0.5 w-[14px] h-[14px] rounded-full bg-white shadow transition-transform ${
+              checked ? 'translate-x-4' : 'translate-x-0.5'
+            }`}
+          />
+        )}
       </button>
     </div>
   );

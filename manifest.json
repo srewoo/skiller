@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "skiller",
-  "version": "2.0.0",
+  "version": "2.1",
   "description": "Generate Agent-Ready QA Skill Files from Jira, GitHub, and GitLab",
   "permissions": [
     "activeTab",
@@ -24,16 +24,29 @@
   },
   "content_scripts": [
     {
-      "matches": ["https://*.atlassian.net/*"],
-      "js": ["src/content/index.ts"]
+      "matches": [
+        "https://*.atlassian.net/*"
+      ],
+      "js": [
+        "src/content/index.ts"
+      ]
     },
     {
-      "matches": ["https://github.com/*"],
-      "js": ["src/content/github.ts"]
+      "matches": [
+        "https://github.com/*"
+      ],
+      "js": [
+        "src/content/github.ts"
+      ]
     },
     {
-      "matches": ["https://gitlab.com/*", "https://*.gitlab.com/*"],
-      "js": ["src/content/gitlab.ts"]
+      "matches": [
+        "https://gitlab.com/*",
+        "https://*.gitlab.com/*"
+      ],
+      "js": [
+        "src/content/gitlab.ts"
+      ]
     }
   ],
   "side_panel": {
@@ -56,8 +69,13 @@
   },
   "web_accessible_resources": [
     {
-      "resources": ["help.html", "privacypolicy.html"],
-      "matches": ["<all_urls>"]
+      "resources": [
+        "help.html",
+        "privacypolicy.html"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
     }
   ]
 }

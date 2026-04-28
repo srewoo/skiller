@@ -11,6 +11,55 @@ import { handleGetGitHubContext } from './handlers/github';
 import { handleGetGitLabContext } from './handlers/gitlab';
 import { validateSkillFile } from './validation';
 import { decryptValue } from '../shared/crypto';
+import { sanitizeError } from '../shared/sanitize';
+import { logEvent, getTelemetry, clearTelemetry, aggregate } from './telemetry';
+import { fitStoryToBudget } from './context-fitter';
+import { getInputBudget } from '../shared/tokens';
+
+const PLANNER_MAX_OUT = 2_048;
+const DEPTH_MAX_OUT: Record<'Shallow' | 'Standard' | 'Deep', number> = {
+  Shallow: 4_096,
+  Standard: 8_192,
+  Deep: 16_384,
+};
+
+// ─── Generation persistence (survives service-worker restart) ───────────────
+
+const GENERATION_STATE_KEY = 'skiller_generation_state';
+
+interface PersistedGenerationState {
+  startedAt: string;
+  storyKey: string;
+  completedSkills: string[];        // skill ids already finalised
+  inProgressSkill?: string;         // currently streaming
+  inProgressContent?: string;       // partial content captured so far
+}
+
+async function readGenState(): Promise<PersistedGenerationState | null> {
+  try {
+    const r = await chrome.storage.local.get(GENERATION_STATE_KEY);
+    return (r[GENERATION_STATE_KEY] as PersistedGenerationState | undefined) ?? null;
+  } catch { return null; }
+}
+
+async function writeGenState(state: PersistedGenerationState | null): Promise<void> {
+  try {
+    if (state === null) await chrome.storage.local.remove(GENERATION_STATE_KEY);
+    else await chrome.storage.local.set({ [GENERATION_STATE_KEY]: state });
+  } catch { /* ignore */ }
+}
+
+// Throttle writes — chrome.storage.local has a quota and writes aren't free.
+let pendingWriteTimer: ReturnType<typeof setTimeout> | undefined;
+let pendingState: PersistedGenerationState | null = null;
+function schedulePersist(state: PersistedGenerationState | null): void {
+  pendingState = state;
+  if (pendingWriteTimer) return;
+  pendingWriteTimer = setTimeout(() => {
+    pendingWriteTimer = undefined;
+    void writeGenState(pendingState);
+  }, 1500);
+}
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -111,15 +160,24 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
         handler
           .then((ctx) => sendResponse({ success: true, data: ctx }))
-          .catch((err: unknown) => sendResponse({ success: false, error: String(err) }));
-      }).catch((err: unknown) => sendResponse({ success: false, error: String(err) }));
+          .catch((err: unknown) => {
+            void logEvent({ level: 'error', event: 'context.fetch_failed', message: sanitizeError(err) });
+            sendResponse({ success: false, error: sanitizeError(err) });
+          });
+      }).catch((err: unknown) => {
+        void logEvent({ level: 'error', event: 'context.settings_failed', message: sanitizeError(err) });
+        sendResponse({ success: false, error: sanitizeError(err) });
+      });
       return true;
     }
 
     case 'RUN_PLANNER':
       runPlanner(payload as { story: JiraStoryContext; customContext?: string })
         .then((result) => sendResponse({ success: true, data: result }))
-        .catch((err: unknown) => sendResponse({ success: false, error: String(err) }));
+        .catch((err: unknown) => {
+          void logEvent({ level: 'error', event: 'planner.failed', message: sanitizeError(err) });
+          sendResponse({ success: false, error: sanitizeError(err) });
+        });
       return true;
 
     case 'GENERATE_SKILLS':
@@ -140,7 +198,22 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     case 'REPO_SYNC':
       handleRepoSync(payload as { platform: string; repo: string; branch: string; files: Array<{ path: string; content: string }> })
         .then((result) => sendResponse({ success: true, data: result }))
-        .catch((err: unknown) => sendResponse({ success: false, error: String(err) }));
+        .catch((err: unknown) => {
+          void logEvent({ level: 'error', event: 'repo_sync.failed', message: sanitizeError(err) });
+          sendResponse({ success: false, error: sanitizeError(err) });
+        });
+      return true;
+
+    case 'GET_TELEMETRY':
+      getTelemetry()
+        .then((entries) => sendResponse({ success: true, data: { entries, aggregates: aggregate(entries) } }))
+        .catch((err) => sendResponse({ success: false, error: sanitizeError(err) }));
+      return true;
+
+    case 'CLEAR_TELEMETRY':
+      clearTelemetry()
+        .then(() => sendResponse({ success: true }))
+        .catch((err) => sendResponse({ success: false, error: sanitizeError(err) }));
       return true;
 
     case 'CANCEL_PLANNER':
@@ -167,11 +240,42 @@ async function runPlanner(payload: { story: JiraStoryContext; customContext?: st
   const apiKey = getApiKey(settings);
   if (!apiKey) throw new Error('API key not configured. Please open Settings.');
 
-  const prompt = buildPlannerPrompt(story, customContext);
+  // Fit context to the planner's budget so big Epics with dozens of children
+  // don't blow the input window.
+  const budget = getInputBudget(settings.model, PLANNER_MAX_OUT);
+  const fit = fitStoryToBudget(story, budget);
+  if (fit.trimmed.length > 0) {
+    void logEvent({
+      level: 'warn',
+      event: 'planner.context_trimmed',
+      provider: settings.provider,
+      message: `[${fit.estimatedTokens} tok / budget ${budget}] ${fit.trimmed.join('; ')}`,
+    });
+  }
+
+  const prompt = buildPlannerPrompt(fit.story, customContext);
   const ctrl = createAbortController('planner');
 
-  const responseText = await callLLM(settings, prompt, ctrl.signal);
-  return parsePlannerResponse(responseText, story.key);
+  const startedAt = Date.now();
+  try {
+    const responseText = await callLLM(settings, prompt, ctrl.signal);
+    void logEvent({
+      level: 'info',
+      event: 'planner.complete',
+      provider: settings.provider,
+      durationMs: Date.now() - startedAt,
+    });
+    return parsePlannerResponse(responseText, story.key);
+  } catch (err) {
+    void logEvent({
+      level: 'error',
+      event: 'planner.error',
+      provider: settings.provider,
+      durationMs: Date.now() - startedAt,
+      message: sanitizeError(err),
+    });
+    throw err;
+  }
 }
 
 function getApiKey(settings: AppSettings): string {
@@ -205,6 +309,17 @@ async function generateSkills(payload: {
   const ctrl = createAbortController('generation');
   const enabledSkills = skills.filter((s) => s.enabled);
 
+  // Persistence: if a previous run got partway, skip skills it already finished.
+  const prior = await readGenState();
+  const resumeSet = new Set<string>(
+    prior && prior.storyKey === story.key ? prior.completedSkills : []
+  );
+  const persisted: PersistedGenerationState = {
+    startedAt: new Date().toISOString(),
+    storyKey: story.key,
+    completedSkills: Array.from(resumeSet),
+  };
+
   // Track streamed content per skill for post-generation validation
   const contentBuffers = new Map<string, string>();
 
@@ -214,6 +329,10 @@ async function generateSkills(payload: {
       const { skill: s, chunk, reset } = msg.payload;
       if (reset) contentBuffers.set(s, '');
       else contentBuffers.set(s, (contentBuffers.get(s) ?? '') + chunk);
+      // Throttled persistence — survives SW idle-eviction mid-stream
+      persisted.inProgressSkill = s;
+      persisted.inProgressContent = contentBuffers.get(s);
+      schedulePersist(persisted);
     }
   };
   chrome.runtime.onMessage.addListener(chunkListener);
@@ -225,7 +344,15 @@ async function generateSkills(payload: {
     if (ctrl.signal.aborted) break;
 
     const filename = `${story.key.toLowerCase().replace(/[/\\]/g, '-')}-${skill.skill}.skill.md`;
+
+    // Resume: if a prior run already finished this skill for this story, skip.
+    if (resumeSet.has(skill.skill)) {
+      void logEvent({ level: 'info', event: 'generation.skipped_resume', skill: skill.skill });
+      continue;
+    }
+
     let lastError: string | undefined;
+    const skillStartedAt = Date.now();
 
     for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
       if (ctrl.signal.aborted) break;
@@ -238,16 +365,32 @@ async function generateSkills(payload: {
       });
 
       try {
+        // Fit the story context to this skill's depth-specific input budget
+        // before building the prompt. Big Epics or repos with many files would
+        // otherwise either error out or burn tokens for every skill call.
+        const skillBudget = getInputBudget(settings.model, DEPTH_MAX_OUT[skill.depth]);
+        const fitted = fitStoryToBudget(story, skillBudget);
+        if (fitted.trimmed.length > 0) {
+          void logEvent({
+            level: 'warn',
+            event: 'generation.context_trimmed',
+            provider: settings.provider,
+            skill: skill.skill,
+            message: `[${fitted.estimatedTokens} tok / budget ${skillBudget}] ${fitted.trimmed.join('; ')}`,
+          });
+        }
+        const fitStory = fitted.story;
+
         // Custom skills use their stored prompt template; built-in skills use the standard builder
         const customDef = customSkillDefs.find((c) => c.id === skill.skill);
         const prompt = customDef
           ? customDef.promptTemplate
-              .replace(/\{KEY\}/g, story.key)
-              .replace(/\{TITLE\}/g, story.title)
-              .replace(/\{DESCRIPTION\}/g, story.description ?? '')
-              .replace(/\{ACCEPTANCE_CRITERIA\}/g, story.acceptanceCriteria ?? '')
+              .replace(/\{KEY\}/g, fitStory.key)
+              .replace(/\{TITLE\}/g, fitStory.title)
+              .replace(/\{DESCRIPTION\}/g, fitStory.description ?? '')
+              .replace(/\{ACCEPTANCE_CRITERIA\}/g, fitStory.acceptanceCriteria ?? '')
               .replace(/\{CUSTOM_CONTEXT\}/g, customContext ?? '')
-          : buildSkillPrompt(story, skill, customContext, includeComments, includeLinkedIssues, classification);
+          : buildSkillPrompt(fitStory, skill, customContext, includeComments, includeLinkedIssues, classification);
 
         const usage = await streamLLM(settings, prompt, skill.skill, filename, ctrl.signal, skill.depth);
 
@@ -255,6 +398,52 @@ async function generateSkills(payload: {
         const raw = contentBuffers.get(skill.skill) ?? '';
         let content = stripOuterFence(raw);
         if (content !== raw) contentBuffers.set(skill.skill, content);
+
+        // ── Output-truncation continuation ──────────────────────────────────
+        // If the response hit max_tokens we usually see an unclosed code block
+        // or trailing ellipsis. Run up to 2 continuation calls to stitch the
+        // rest, instead of forcing the user to re-run the whole generation.
+        const MAX_CONTINUATIONS = 2;
+        for (let cont = 0; cont < MAX_CONTINUATIONS; cont++) {
+          const v = validateSkillFile(content, skill.skill);
+          const looksTruncated =
+            v.issues.includes('truncated_ellipsis') || v.issues.includes('unclosed_code_block');
+          if (!looksTruncated || ctrl.signal.aborted) break;
+
+          void logEvent({
+            level: 'warn',
+            event: 'generation.continuation',
+            provider: settings.provider,
+            skill: skill.skill,
+            attempt: cont + 1,
+          });
+
+          const tail = content.slice(-2_000);
+          const contPrompt = `Continue writing the SKILL.md file from EXACTLY where it stopped. Do not repeat content. Do not add any preamble. Output only the continuation, including any closing fences/sections that are missing.
+
+CURRENT FILE TAIL (the last ~2K chars of what has been written so far):
+\`\`\`
+${tail}
+\`\`\`
+
+Continue now:`;
+          try {
+            const cont1 = await callLLM(settings, contPrompt, ctrl.signal, DEPTH_MAX_OUT[skill.depth]);
+            const cleaned = stripOuterFence(cont1.trim());
+            if (!cleaned) break;
+            content = content + (content.endsWith('\n') ? '' : '\n') + cleaned;
+            contentBuffers.set(skill.skill, content);
+            // Push the appended chunk to the UI so it streams in live
+            chrome.runtime.sendMessage({
+              type: 'SKILL_STREAM_CHUNK',
+              payload: { skill: skill.skill, filename, chunk: cleaned, reset: false },
+            });
+          } catch (contErr: unknown) {
+            if ((contErr as Error).name === 'AbortError') { lastError = undefined; break; }
+            // Continuation failed — stop trying, keep what we have
+            break;
+          }
+        }
 
         let validation = validateSkillFile(content, skill.skill);
         let repaired = false;
@@ -307,28 +496,69 @@ async function generateSkills(payload: {
             validationWarnings: validation.warnings.length > 0 ? validation.warnings : undefined,
           },
         });
+
+        // Persist completion + record telemetry
+        resumeSet.add(skill.skill);
+        persisted.completedSkills = Array.from(resumeSet);
+        persisted.inProgressSkill = undefined;
+        persisted.inProgressContent = undefined;
+        schedulePersist(persisted);
+
+        void logEvent({
+          level: 'info',
+          event: 'generation.skill_complete',
+          provider: settings.provider,
+          skill: skill.skill,
+          durationMs: Date.now() - skillStartedAt,
+          inputTokens: usage.inputTokens,
+          outputTokens: usage.outputTokens,
+          attempt,
+        });
+
         lastError = undefined;
         break; // Success — no need to retry
       } catch (err: unknown) {
         if ((err as Error).name === 'AbortError') { lastError = undefined; break; }
-        lastError = String(err);
+        lastError = sanitizeError(err);
+        void logEvent({
+          level: 'warn',
+          event: 'generation.skill_attempt_failed',
+          provider: settings.provider,
+          skill: skill.skill,
+          attempt,
+          message: lastError,
+        });
         if (attempt < MAX_RETRIES) {
-          // Wait briefly before retrying
-          await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+          // Exponential backoff with jitter (handled inside withRetry too, but
+          // this guards against non-API exceptions like validation throws).
+          const base = 1000 * Math.pow(2, attempt);
+          const delay = Math.floor(Math.random() * base) + base / 2;
+          await new Promise((r) => setTimeout(r, delay));
         }
       }
     }
 
     // If all retries exhausted, report the error
     if (lastError) {
+      const errorId = await logEvent({
+        level: 'error',
+        event: 'generation.skill_failed',
+        provider: settings.provider,
+        skill: skill.skill,
+        message: lastError,
+      });
       chrome.runtime.sendMessage({
         type: 'SKILL_COMPLETE',
-        payload: { skill: skill.skill, filename, error: lastError },
+        payload: { skill: skill.skill, filename, error: `${lastError} (id: ${errorId})` },
       });
     }
   }
 
   chrome.runtime.onMessage.removeListener(chunkListener);
+
+  // Generation done — clear persisted state so the next run starts fresh.
+  if (pendingWriteTimer) { clearTimeout(pendingWriteTimer); pendingWriteTimer = undefined; }
+  await writeGenState(null);
 
   chrome.runtime.sendMessage({ type: 'ALL_SKILLS_COMPLETE' });
 }

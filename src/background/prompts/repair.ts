@@ -70,6 +70,36 @@ CATEGORY-SPECIFIC REQUIREMENTS (code-review):
 - MUST use CR-NNN format for finding IDs (e.g., CR-001, CR-002)
 - MUST include suggested fix for each finding — specific, actionable code change
 - Include at least 2 fully written findings in Output Format with real code snippets`,
+
+  performance: `
+CATEGORY-SPECIFIC REQUIREMENTS (performance):
+- MUST use PT-NNN format for performance test IDs (e.g., PT-001, PT-002)
+- MUST define numeric SLOs per scenario: p50, p95, p99 latency in ms; throughput in req/s; error rate %
+- MUST cover at least two load profiles: smoke + load minimum; add stress, soak, or spike for high-risk paths
+- MUST reference a real load tool (k6 preferred, Artillery, JMeter, Gatling, or Locust)
+- MUST include a runnable test skeleton with thresholds block that fails the run automatically
+- MUST specify resource monitoring (CPU, memory, DB connections, queue depth) before the run
+- Include at least 2 fully written scenarios in Output Format with concrete numbers — not "should be fast"`,
+
+  accessibility: `
+CATEGORY-SPECIFIC REQUIREMENTS (accessibility):
+- MUST use A11Y-NNN format for finding IDs (e.g., A11Y-001, A11Y-002)
+- MUST cite a specific WCAG 2.x success criterion for every finding (e.g., 1.4.3 Contrast Minimum)
+- MUST cover automated + manual paths: axe-core or Lighthouse for scans, plus keyboard and screen-reader checks (NVDA / VoiceOver / TalkBack)
+- MUST classify impact: Critical / Serious / Moderate / Minor
+- MUST include suggested fix per finding — specific code change, not "improve accessibility"
+- MUST cover the four core axes: keyboard navigation, screen-reader semantics, contrast/visual, forms & errors
+- Include at least 2 fully written findings in Output Format with real selectors and WCAG references`,
+
+  visual: `
+CATEGORY-SPECIFIC REQUIREMENTS (visual):
+- MUST use VR-NNN format for snapshot IDs (e.g., VR-001, VR-002)
+- MUST reference a real visual regression tool (Playwright + pixelmatch, Percy, Chromatic, Loki, BackstopJS, or reg-suit)
+- MUST specify viewport sizes explicitly (e.g., 375x667, 1280x800) — never "default"
+- MUST define an explicit diff threshold per snapshot (e.g., maxDiffPixelRatio: 0.005)
+- MUST cover stabilisation: animation freeze, font ready wait, time freeze, masked volatile regions
+- MUST define a baseline strategy: where baselines live, who approves updates, how CI fails
+- Include at least 2 fully written snapshot specs in Output Format with viewport / theme / state / threshold`,
 };
 
 const SKILL_CATEGORY: Record<SkillType, string> = {
@@ -84,6 +114,9 @@ const SKILL_CATEGORY: Record<SkillType, string> = {
   'integration-testing': 'integration',
   'code-review': 'code-review',
   'regression-testing': 'testing',
+  'performance-testing': 'performance',
+  'accessibility-testing': 'accessibility',
+  'visual-regression': 'visual',
 };
 
 // ── Build the repair prompt ──────────────────────────────────────────────────
