@@ -1,5 +1,6 @@
 import type { SkillType } from '../../shared/types';
 import type { ValidationResult } from '../validation';
+import { SKILL_CATEGORY } from '../../shared/constants';
 
 // ── Category-specific repair instructions ────────────────────────────────────
 
@@ -102,22 +103,6 @@ CATEGORY-SPECIFIC REQUIREMENTS (visual):
 - Include at least 2 fully written snapshot specs in Output Format with viewport / theme / state / threshold`,
 };
 
-const SKILL_CATEGORY: Record<SkillType, string> = {
-  'test-case-generation': 'testing',
-  'negative-testing': 'testing',
-  'edge-case-discovery': 'testing',
-  'eval-generation': 'evaluation',
-  'dataset-generation': 'data',
-  'risk-analysis': 'analysis',
-  'test-plan': 'other',
-  'api-contract-testing': 'api-contract',
-  'integration-testing': 'integration',
-  'code-review': 'code-review',
-  'regression-testing': 'testing',
-  'performance-testing': 'performance',
-  'accessibility-testing': 'accessibility',
-  'visual-regression': 'visual',
-};
 
 // ── Build the repair prompt ──────────────────────────────────────────────────
 

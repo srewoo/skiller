@@ -14,6 +14,23 @@ skiller AI is a Chrome extension that reads a Jira story and uses an LLM (Anthro
 4. Click **Generate** — streaming skill files are written in real time
 5. Download as individual `.skill.md` files or a `.zip`
 
+### Context it reads from a Jira story
+
+Every request rides your existing Atlassian session cookie — no PAT needed, and
+Confluence works because it shares the `*.atlassian.net` origin.
+
+| Source | What is read |
+|---|---|
+| The story itself | Title, description, AC, labels, points, status, components, comments |
+| Parent / Epic | Summary + description — the feature intent the story sits under |
+| Children & subtasks | Summary + description per child (`parent` OR legacy `Epic Link`, up to 50) |
+| Linked issues | Summary + description for the first 5; the rest keep their titles |
+| Confluence pages | Body text of up to 3 pages attached as remote links |
+
+Not read: Google Docs/Drive (needs OAuth and a new host permission).
+`context-fitter.ts` trims these to fit the model's budget — Confluence first,
+the parent/Epic last.
+
 ### Generated skill types
 
 | Skill | What the agent does |
@@ -48,8 +65,9 @@ Then in Chrome:
 
 1. Click the skiller AI icon in the Chrome toolbar to open the side panel
 2. Click the gear icon → **Settings**
-3. Enter your **Anthropic** or **OpenAI** API key
-4. Select a model and default depth
+3. Enter your **Anthropic**, **OpenAI**, or **Gemini** API key
+4. Pick a model — the list is fetched live from your key (cached 24h, **Refresh**
+   to re-query). Without a valid key it falls back to a built-in list
 5. Save — you're ready
 
 ---
@@ -130,20 +148,37 @@ npx tsc --noEmit     # Type-check only
 
 ## Testing
 
-106 unit tests across 4 test files:
+347 unit tests across 15 test files:
 
 | File | Coverage |
 |---|---|
 | `test/utils.test.ts` | All utility functions |
-| `test/reducer.test.ts` | Full reducer (all 16 action types) |
+| `test/reducer.test.ts` | Full reducer (all action types) |
 | `test/planner.test.ts` | `buildPlannerPrompt`, `parsePlannerResponse` |
-| `test/skill-generator.test.ts` | `buildSkillPrompt` for all 7 skill types |
+| `test/skill-generator.test.ts` | `buildSkillPrompt` for every skill type |
+| `test/validation.test.ts` | `validateSkillFile` scoring and issue detection |
+| `test/context-fitter.test.ts` | Token-budget trim order |
+| `test/retry.test.ts` | Backoff and the per-provider circuit breaker |
+| `test/sanitize.test.ts` | Injection stripping and secret redaction |
+| `test/repo-sync.test.ts` | GitHub/GitLab push, error surfacing, create-vs-update |
+| `test/crypto.test.ts` | Secret obfuscation round-trip and recovery failures |
+| `test/normalize.test.ts` | Boundary coercion of scraped/REST story fields |
+| `test/jira-related.test.ts` | Parent, children, linked-issue hydration, Confluence |
+| `test/models.test.ts` | Live model discovery per provider, filtering, merge |
+| `test/openai-params.test.ts` | Reasoning-model request shape and self-repair |
+| `test/e2e-flow.test.ts` | detect → plan → generate → results |
 
 ```bash
 npm test
-# Test Files  4 passed (4)
-#       Tests  106 passed (106)
+# Test Files  15 passed (15)
+#       Tests  347 passed (347)
 ```
+
+`npm run test:coverage` enforces an 80% threshold over a subset of `src/`. That
+gate is currently **red** (~73%) because `prompts/repair.ts` and parts of
+`reducer.ts` and `planner.ts` are untested. `handlers/github.ts`,
+`handlers/gitlab.ts`, the API clients, and the React components have no tests
+at all.
 
 ---
 
@@ -162,7 +197,15 @@ See `.github/workflows/ci.yml`.
 
 ## Security notes
 
-- API keys are stored in `chrome.storage.local` — scoped to the extension, never sent to third parties
+- API keys and PATs are **obfuscated, not encrypted**, at rest. `src/shared/crypto.ts`
+  wraps them in AES-GCM under a key derived from `chrome.runtime.id` — which is
+  public. Anyone who can read the Chrome profile off disk can re-derive that key
+  and recover the secrets. It defends against casual storage inspection and
+  accidental leaks (screenshots, profile dumps), not against local filesystem
+  access or malware. **Treat a leaked profile as a leaked key and rotate at the
+  provider.** The threat model is documented in full at the top of that file
+- Stored secrets carry an `skv1:` marker. An unrecoverable value resolves to
+  "not configured" rather than being passed to a provider as a corrupt key
 - All LLM calls go directly from the background service worker to Anthropic/OpenAI — no proxy
 - Content script only runs on pages matching your configured `jiraUrlPattern`
 - No telemetry, no analytics, no external tracking
@@ -171,8 +214,9 @@ See `.github/workflows/ci.yml`.
 
 ## Roadmap
 
-- [ ] Generation history (re-download without re-generating)
-- [ ] Manual story input (paste URL or enter details when auto-detect fails)
+- [x] Parent/Epic, hydrated linked issues, and Confluence context
+- [ ] Passphrase-backed key vault (the only real upgrade over obfuscation — costs an unlock prompt per service-worker restart)
+- [ ] Push to a branch + open a PR/MR instead of committing straight to the target branch
 - [ ] Jira REST API integration (replace DOM scraping)
 - [ ] Keyboard navigation and screen reader support
 - [ ] Export directly to GitHub/GitLab

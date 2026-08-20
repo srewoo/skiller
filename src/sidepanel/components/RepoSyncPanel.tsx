@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { JiraStoryContext, GeneratedSkillFile } from '../../shared/types';
+import type { JiraStoryContext, GeneratedSkillFile, RepoSyncResult } from '../../shared/types';
 import { cn } from '../lib/utils';
 
 interface RepoSyncPanelProps {
@@ -16,14 +16,14 @@ export default function RepoSyncPanel({ story, skillFiles }: RepoSyncPanelProps)
   const [branch, setBranch] = useState('main');
   const [prefix, setPrefix] = useState('.claude/skills/');
   const [status, setStatus] = useState<SyncStatus>('idle');
-  const [commitUrl, setCommitUrl] = useState<string | null>(null);
+  const [result, setResult] = useState<RepoSyncResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const handlePush = async () => {
     if (!repo.trim()) return;
 
     setStatus('loading');
-    setCommitUrl(null);
+    setResult(null);
     setErrorMsg(null);
 
     try {
@@ -42,7 +42,8 @@ export default function RepoSyncPanel({ story, skillFiles }: RepoSyncPanelProps)
 
       if (response?.success) {
         setStatus('success');
-        setCommitUrl(response.commitUrl ?? null);
+        // The background replies { success, data }, so the result is nested.
+        setResult((response.data as RepoSyncResult | undefined) ?? null);
       } else {
         setStatus('error');
         setErrorMsg(response?.error ?? 'Push failed. Check your PAT and repo access.');
@@ -169,11 +170,13 @@ export default function RepoSyncPanel({ story, skillFiles }: RepoSyncPanelProps)
       {status === 'success' && (
         <div className="rounded-lg border border-green-500/20 bg-green-500/10 px-2.5 py-2">
           <p className="text-[10px] text-green-400">
-            Successfully pushed {skillFiles.length} file{skillFiles.length !== 1 ? 's' : ''}.
+            {result
+              ? `Pushed ${result.created} new, ${result.updated} updated.`
+              : `Successfully pushed ${skillFiles.length} file${skillFiles.length !== 1 ? 's' : ''}.`}
           </p>
-          {commitUrl && (
+          {result?.commitUrl && (
             <a
-              href={commitUrl}
+              href={result.commitUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="text-[10px] text-indigo-400 hover:text-indigo-300 underline mt-0.5 inline-block"

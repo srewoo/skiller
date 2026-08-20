@@ -1,4 +1,5 @@
 import type { SkillType } from '../shared/types';
+import { SKILL_CATEGORY } from '../shared/constants';
 
 export interface ValidationResult {
   valid: boolean;
@@ -44,10 +45,15 @@ const VAGUE_PHRASES = ['as needed', 'if applicable', 'as appropriate', 'etc.', '
 
 // ── Category-specific checks ─────────────────────────────────────────────────
 
-type CategoryChecker = (content: string, lower: string, issues: string[]) => number;
+type CategoryChecker = (
+  content: string,
+  lower: string,
+  issues: string[],
+  skill: SkillType
+) => number;
 
 const CATEGORY_CHECKS: Record<string, CategoryChecker> = {
-  testing: (content, lower, issues) => {
+  testing: (content, lower, issues, skill) => {
     let penalty = 0;
     if (!/TC-\d{3}|test case|test cases/i.test(content)) {
       issues.push('testing:no_test_case_format');
@@ -57,7 +63,12 @@ const CATEGORY_CHECKS: Record<string, CategoryChecker> = {
       issues.push('testing:no_pass_fail_criteria');
       penalty += 0.5;
     }
-    if (!(lower.includes('positive') && /negative|edge|boundary|error/.test(lower))) {
+    // Happy-path-plus-unhappy-path coverage is only meaningful for the general
+    // test-case skill. negative-testing, edge-case-discovery and
+    // regression-testing also map to `testing` but deliberately do not cover
+    // positive paths — penalising them for that was a false positive.
+    if (skill === 'test-case-generation'
+      && !(lower.includes('positive') && /negative|edge|boundary|error/.test(lower))) {
       issues.push('testing:missing_positive_negative_coverage');
       penalty += 0.3;
     }
@@ -77,15 +88,100 @@ const CATEGORY_CHECKS: Record<string, CategoryChecker> = {
     return penalty;
   },
 
-  analysis: (_content, _lower, issues) => {
+  // risk-analysis. Mirrors the template: RISK-NNN register entries scored by
+  // severity x likelihood, a STRIDE pass, and a mitigation per risk.
+  analysis: (content, _lower, issues) => {
     let penalty = 0;
-    if (!/framework|matrix|register|STRIDE|RISK-|severity|likelihood/i.test(_content)) {
+    if (!/framework|matrix|register|STRIDE|RISK-|severity|likelihood/i.test(content)) {
       issues.push('analysis:no_framework');
+      penalty += 0.3;
+    }
+    if (!/RISK-\d{3}/i.test(content)) {
+      issues.push('analysis:no_risk_id_format');
+      penalty += 0.5;
+    }
+    // A register without both axes cannot be prioritised.
+    if (!/severity/i.test(content) || !/likelihood|probability/i.test(content)) {
+      issues.push('analysis:no_severity_likelihood_scoring');
+      penalty += 0.5;
+    }
+    if (!/STRIDE|spoofing|tampering|repudiation|information disclosure|denial of service|elevation of privilege/i.test(content)) {
+      issues.push('analysis:no_threat_model');
+      penalty += 0.3;
+    }
+    // Risks without mitigations are an observation, not an analysis.
+    if (!/mitigation|mitigate|remediation|countermeasure/i.test(content)) {
+      issues.push('analysis:no_mitigations');
       penalty += 0.3;
     }
     return penalty;
   },
 
+  // requirements-analysis. The output is a specification audit, so it must
+  // quote the wording it judges, classify severity, and end in a verdict —
+  // otherwise it is an opinion piece rather than a gate.
+  requirements: (content, lower, issues) => {
+    let penalty = 0;
+    if (!/REQ-\d{3}/i.test(content)) {
+      issues.push('requirements:no_finding_id_format');
+      penalty += 0.5;
+    }
+    // A readiness call is the whole point — findings without a verdict do not
+    // tell anyone whether test design can start.
+    if (!/\bnot ready\b|\bready with risk\b|\bready\b/i.test(content)) {
+      issues.push('requirements:no_readiness_verdict');
+      penalty += 0.5;
+    }
+    // Findings must be triaged, or everything reads as equally urgent.
+    if (!/blocker|major|minor/i.test(content)) {
+      issues.push('requirements:no_severity_levels');
+      penalty += 0.3;
+    }
+    // An audit that raises no answerable question cannot be acted on.
+    if (!/question|clarif|owner:|assumption/i.test(lower)) {
+      issues.push('requirements:no_clarifying_questions');
+      penalty += 0.3;
+    }
+    // Every finding should name the text it refers to.
+    if (!/refers to|quoted|"|\u201c/i.test(content)) {
+      issues.push('requirements:no_quoted_wording');
+      penalty += 0.3;
+    }
+    return penalty;
+  },
+
+  // test-plan. A plan's value is in its gates and its coverage mapping, not in
+  // prose; these mirror the template's Scope / Coverage Matrix / Entry-Exit /
+  // Environment sections.
+  other: (content, lower, issues) => {
+    let penalty = 0;
+    // Entry and exit criteria are the pass/fail gates — without them the plan
+    // cannot be signed off.
+    if (!/entry crit|entry:/i.test(content) || !/exit crit|exit:/i.test(content)) {
+      issues.push('test-plan:no_entry_exit_criteria');
+      penalty += 0.5;
+    }
+    // A plan that does not say what it excludes has not been scoped.
+    if (!/in scope/i.test(lower) || !/out of scope|out-of-scope/i.test(lower)) {
+      issues.push('test-plan:no_scope_boundaries');
+      penalty += 0.5;
+    }
+    // Each acceptance criterion must map to something that verifies it.
+    if (!/coverage matrix|traceability|AC\s*(?:->|→|to)\s*test|acceptance criteri[ao]n?.*test/i.test(content)) {
+      issues.push('test-plan:no_coverage_matrix');
+      penalty += 0.3;
+    }
+    // Environment and data prerequisites make the plan executable.
+    if (!/environment|test account|seed data|stub|mock/i.test(lower)) {
+      issues.push('test-plan:no_environment_requirements');
+      penalty += 0.3;
+    }
+    return penalty;
+  },
+
+  // Reachable only if a skill is remapped to 'security' in SKILL_CATEGORY —
+  // no skill type maps here today. Kept so a future mapping is not silently
+  // unchecked.
   security: (_content, _lower, issues) => {
     let penalty = 0;
     if (!/OWASP|STRIDE|injection|XSS|CSRF|auth|privilege/i.test(_content)) {
@@ -95,10 +191,31 @@ const CATEGORY_CHECKS: Record<string, CategoryChecker> = {
     return penalty;
   },
 
-  data: (_content, _lower, issues) => {
+  // dataset-generation. Mirrors the template: a derived schema, valid /
+  // invalid / edge_case buckets emitted as machine-readable data, and a
+  // documented reason for every invalid record.
+  data: (content, lower, issues) => {
     let penalty = 0;
-    if (!/schema|field|column|JSON|CSV|format.*example/i.test(_content)) {
+    if (!/schema|field|column|JSON|CSV|format.*example/i.test(content)) {
       issues.push('data:no_schema_examples');
+      penalty += 0.3;
+    }
+    // All three buckets must be present — valid-only data tests nothing.
+    const hasValid = /\bvalid\b/i.test(content);
+    const hasInvalid = /invalid/i.test(content);
+    const hasEdge = /edge[_ -]?case/i.test(content);
+    if (!hasValid || !hasInvalid || !hasEdge) {
+      issues.push('data:incomplete_record_buckets');
+      penalty += 0.5;
+    }
+    // The dataset has to be consumable, not prose describing data.
+    if (!/```(?:json|csv|yaml)?/i.test(content) || !/[[{]/.test(content)) {
+      issues.push('data:no_machine_readable_output');
+      penalty += 0.5;
+    }
+    // Each invalid record must say which constraint it breaks.
+    if (!/violates|violation|constraint|expected error|reason/i.test(lower)) {
+      issues.push('data:no_violation_reasons');
       penalty += 0.3;
     }
     return penalty;
@@ -233,22 +350,19 @@ const CATEGORY_CHECKS: Record<string, CategoryChecker> = {
 };
 
 // Map SkillType to category for category-specific checks
-const SKILL_CATEGORY: Record<SkillType, string> = {
-  'test-case-generation': 'testing',
-  'negative-testing': 'testing',
-  'edge-case-discovery': 'testing',
-  'eval-generation': 'evaluation',
-  'dataset-generation': 'data',
-  'risk-analysis': 'analysis',
-  'test-plan': 'other',
-  'api-contract-testing': 'api-contract',
-  'integration-testing': 'integration',
-  'code-review': 'code-review',
-  'regression-testing': 'testing',
-  'performance-testing': 'performance',
-  'accessibility-testing': 'accessibility',
-  'visual-regression': 'visual',
-};
+
+/**
+ * Test-only: run just the category-specific checker for a skill type.
+ * Used to assert the generation template can actually satisfy each checker,
+ * so the two cannot drift apart again.
+ */
+export function _categoryCheckForTests(skillType: SkillType, content: string): { penalty: number; issues: string[] } {
+  const issues: string[] = [];
+  const checker = CATEGORY_CHECKS[SKILL_CATEGORY[skillType]];
+  if (!checker) return { penalty: 0, issues };
+  const penalty = checker(content, content.toLowerCase(), issues, skillType);
+  return { penalty, issues };
+}
 
 // ── Main validator ───────────────────────────────────────────────────────────
 
@@ -410,7 +524,7 @@ export function validateSkillFile(content: string, skillType?: SkillType): Valid
     const category = SKILL_CATEGORY[skillType];
     const checker = CATEGORY_CHECKS[category];
     if (checker) {
-      score -= checker(content, lower, issues);
+      score -= checker(content, lower, issues, skillType);
     }
   }
 

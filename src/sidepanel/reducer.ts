@@ -30,7 +30,10 @@ export type Action =
   | { type: 'SET_INCLUDE_COMMENTS'; value: boolean }
   | { type: 'SET_INCLUDE_LINKED'; value: boolean }
   | { type: 'SET_CUSTOM_CONTEXT'; value: string }
-  | { type: 'SET_ERROR'; error: string }
+  // `screen` moves and reports in one action. Dispatching SET_ERROR followed by
+  // SET_SCREEN cannot work: SET_SCREEN clears `error`, so the message the user
+  // needs is wiped in the same batch that navigates them away from it.
+  | { type: 'SET_ERROR'; error: string; screen?: AppScreen }
   | { type: 'CANCEL_PLANNING' }
   | { type: 'CANCEL_GENERATION' }
   | { type: 'RETRY_SKILL'; skill: SkillType }
@@ -165,7 +168,7 @@ export function reducer(state: AppState, action: Action): AppState {
       return { ...state, customContext: action.value };
 
     case 'SET_ERROR':
-      return { ...state, error: action.error };
+      return { ...state, error: action.error, screen: action.screen ?? state.screen };
 
     case 'CANCEL_PLANNING':
       return { ...state, screen: 'story-detected', error: undefined };

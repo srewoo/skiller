@@ -1,6 +1,7 @@
 import { useCallback, useReducer, useEffect } from 'react';
 import type { JiraStoryContext, PlannerResult, SkillType, GeneratedSkillFile, SkillTemplate, TokenUsage } from '../shared/types';
 import { reducer, initialState } from './reducer';
+import { sanitizeError } from '../shared/sanitize';
 import { useMessages } from './hooks/useMessages';
 import { useSettings } from './hooks/useStorage';
 import Header from './components/Header';
@@ -156,8 +157,7 @@ export default function App() {
 
         case 'ERROR': {
           const p = message.payload as { error: string };
-          dispatch({ type: 'SET_ERROR', error: p.error });
-          dispatch({ type: 'SET_SCREEN', screen: 'skill-plan-review' });
+          dispatch({ type: 'SET_ERROR', error: p.error, screen: 'skill-plan-review' });
           break;
         }
       }
@@ -182,12 +182,10 @@ export default function App() {
       if (response.success && response.data) {
         dispatch({ type: 'SET_PLANNER_RESULT', result: response.data });
       } else {
-        dispatch({ type: 'SET_ERROR', error: response.error ?? 'Planning failed' });
-        dispatch({ type: 'SET_SCREEN', screen: 'story-detected' });
+        dispatch({ type: 'SET_ERROR', error: response.error ?? 'Planning failed', screen: 'story-detected' });
       }
     } catch (err: unknown) {
-      dispatch({ type: 'SET_ERROR', error: String(err) });
-      dispatch({ type: 'SET_SCREEN', screen: 'story-detected' });
+      dispatch({ type: 'SET_ERROR', error: sanitizeError(err), screen: 'story-detected' });
     }
   }, [state.storyContext]);
 

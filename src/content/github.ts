@@ -1,4 +1,5 @@
 import type { JiraStoryContext, ChangedFile } from '../shared/types';
+import { extractAcceptanceCriteria } from '../shared/acceptance-criteria';
 
 // ─── GitHub Page Type Detection ─────────────────────────────────────────────
 
@@ -50,33 +51,7 @@ function parseGitHubUrl(url: string): ParsedGitHubUrl | null {
   return { owner, repo, number, pageType, filePath, ref };
 }
 
-// ─── Acceptance Criteria Extraction ─────────────────────────────────────────
 
-function extractAcceptanceCriteria(text: string): string {
-  // 1. Explicit heading: "## Acceptance Criteria" or "## Requirements"
-  const headingMatch = text.match(
-    /(?:##?\s*(?:acceptance criteria|requirements|definition of done))[:\s]*\n([\s\S]*?)(?:\n##|\n\*\*[A-Z]|$)/i
-  );
-  if (headingMatch) return (headingMatch[1] ?? headingMatch[0]).trim();
-
-  // 2. Checkbox/checklist items
-  const checkboxLines = text.match(/^[\s]*[-*]?\s*\[[ x]\]\s*.+$/gim);
-  if (checkboxLines && checkboxLines.length >= 2) return checkboxLines.join('\n').trim();
-
-  // 3. BDD format — Given/When/Then
-  const bddBlocks = text.match(
-    /(?:given\s[\s\S]*?when\s[\s\S]*?then\s[\s\S]*?)(?=\n\n|$)/gi
-  );
-  if (bddBlocks) return bddBlocks.join('\n\n').trim();
-
-  // 4. Numbered lists after "AC:" or "Criteria:" shorthand
-  const shorthandAC = text.match(
-    /(?:ac|criteria|requirements|expected)[:\s]*\n((?:\s*\d+[.)]\s+.+\n?)+)/i
-  );
-  if (shorthandAC) return shorthandAC[1].trim();
-
-  return '';
-}
 
 // ─── DOM Extraction: PR Page ────────────────────────────────────────────────
 

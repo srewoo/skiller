@@ -1,10 +1,21 @@
 import type { JiraStoryContext } from '../../shared/types';
+import { extractTextFromADF, type ADF } from './jira-adf';
+import { pickGitLink } from './git-links';
+import { fetchGitHubPrByUrl } from './github';
+import { fetchGitLabMrByUrl } from './gitlab';
+import {
+  fetchChildWorkItems,
+  fetchParentIssue,
+  hydrateLinkedIssues,
+  fetchRemoteContext,
+} from './jira-related';
 
 // Delegates extraction to the already-running content script via tab messaging.
 // Falls back to Jira REST API if DOM scraping returns incomplete data.
-export async function handleGetPageContext(payload: {
-  tabId: number;
-}): Promise<JiraStoryContext | null> {
+export async function handleGetPageContext(
+  payload: { tabId: number },
+  tokens?: { githubPat?: string | null; gitlabPat?: string | null }
+): Promise<JiraStoryContext | null> {
   const { tabId } = payload;
 
   // Step 1: Try DOM extraction via content script
@@ -18,29 +29,46 @@ export async function handleGetPageContext(payload: {
     // Content script not injected on this tab (non-Jira page)
   }
 
-  // Step 2: If DOM extraction returned a key, try to enrich via REST API
+  // Step 2: If DOM extraction returned a key, enrich via REST API
   if (domResult?.key && domResult.url) {
     try {
       const enriched = await fetchJiraIssueViaAPI(domResult.url, domResult.key);
       if (enriched) {
-        // Step 3: Fetch child work items (Epic children, modern parent links) — these
-        // are NOT in `fields.subtasks`, which only covers the classic subtask relation.
-        try {
-          const children = await fetchChildWorkItems(domResult.url, domResult.key);
-          if (children.length > 0) {
-            // Merge into subtasks so existing prompt machinery picks them up;
-            // de-dupe by key in case the issue has both classic subtasks and children.
-            const existing = new Set(
-              (enriched.subtasks ?? []).map((s) => s.split(':')[0].trim())
-            );
-            const merged = [
-              ...(enriched.subtasks ?? []),
-              ...children.filter((c) => !existing.has(c.split(':')[0].trim())),
-            ];
-            enriched.subtasks = merged;
+        const origin = getJiraSiteOrigin(domResult.url);
+        if (origin) {
+          // Step 3: Pull related context. Each source fails independently — a
+          // missing permission on one must not cost us the others, so these run
+          // concurrently and every rejection degrades to empty.
+          const [children, parentIssue, linkedIssues, remote] = await Promise.all([
+            fetchChildWorkItems(origin, domResult.key).catch(() => []),
+            enriched.parentKey ? fetchParentIssue(origin, enriched.parentKey).catch(() => undefined) : Promise.resolve(undefined),
+            hydrateLinkedIssues(origin, enriched.linkedIssues ?? []).catch(() => enriched.linkedIssues ?? []),
+            fetchRemoteContext(origin, domResult.key).catch(() => ({ confluencePages: [], remoteLinks: [], remoteLinkUrls: [] })),
+          ]);
+
+          enriched.subtasks = mergeChildren(enriched.subtasks ?? [], children);
+          enriched.parentIssue = parentIssue;
+          enriched.linkedIssues = linkedIssues;
+          enriched.confluencePages = remote.confluencePages;
+          enriched.remoteLinks = remote.remoteLinks;
+
+          // Step 4: If the issue references exactly one PR/MR on an allowed
+          // host, pull its diff in as code context. Failure is non-fatal: the
+          // story is still usable without code.
+          const link = pickGitLink({
+            remoteLinkUrls: remote.remoteLinkUrls,
+            description: enriched.description ?? domResult.description,
+            comments: enriched.comments,
+          });
+          if (link) {
+            const fetched = await (link.platform === 'github'
+              ? fetchGitHubPrByUrl(link.url, tokens?.githubPat)
+              : fetchGitLabMrByUrl(link.url, tokens?.gitlabPat)
+            ).catch(() => null);
+            if (fetched?.codeContext) {
+              enriched.codeContext = { ...fetched.codeContext, sourceUrl: link.url };
+            }
           }
-        } catch {
-          /* child fetch failed — fall through with whatever we have */
         }
         return mergeContexts(domResult, enriched);
       }
@@ -53,68 +81,22 @@ export async function handleGetPageContext(payload: {
 }
 
 /**
- * Fetch child work items for a parent issue.
+ * Merge classic subtasks with JQL-fetched children, keyed by issue key.
  *
- * Modern Jira: child has `parent = <KEY>`.
- * Legacy Jira (Epic-link custom field): `"Epic Link" = <KEY>`.
- * We try both via JQL OR so either schema works without extra detection.
- *
- * Returns up to 50 children formatted as "KEY: summary".
+ * Children carry descriptions; `fields.subtasks` carries titles only. A subtask
+ * has `parent` set, so it appears in BOTH lists — and the richer entry must
+ * win. The previous order kept whichever came first, which was always the
+ * title-only one, silently discarding descriptions already fetched.
  */
-async function fetchChildWorkItems(pageUrl: string, parentKey: string): Promise<string[]> {
-  const origin = getJiraSiteOrigin(pageUrl);
-  if (!origin) return [];
+function mergeChildren(classicSubtasks: string[], children: string[]): string[] {
+  const keyOf = (line: string): string => line.split(':')[0].trim();
+  const byKey = new Map<string, string>();
 
-  const jql = `parent = ${parentKey} OR "Epic Link" = ${parentKey} ORDER BY created ASC`;
-  const params = new URLSearchParams({
-    jql,
-    // Pull description too so children carry the actual feature spec for Epics
-    fields: 'summary,status,issuetype,description',
-    maxResults: '50',
-  });
+  for (const line of classicSubtasks) byKey.set(keyOf(line), line);
+  // Children overwrite: same key, more content.
+  for (const line of children) byKey.set(keyOf(line), line);
 
-  const apiUrl = `${origin}/rest/api/3/search?${params.toString()}`;
-
-  const resp = await fetch(apiUrl, {
-    credentials: 'include',
-    headers: { Accept: 'application/json' },
-    signal: AbortSignal.timeout(8000),
-  });
-
-  if (!resp.ok) return [];
-
-  const data = await resp.json() as {
-    issues?: Array<{
-      key?: string;
-      fields?: {
-        summary?: string;
-        status?: { name?: string };
-        issuetype?: { name?: string };
-        description?: { content?: Array<{ content?: Array<{ text?: string }> }> } | string;
-      };
-    }>;
-  };
-
-  // Cap per-child description size so we don't blow the prompt budget.
-  const MAX_DESC_PER_CHILD = 1200;
-
-  return (data.issues ?? [])
-    .map((i) => {
-      if (!i.key) return '';
-      const summary = i.fields?.summary ?? '';
-      const status = i.fields?.status?.name;
-      const type = i.fields?.issuetype?.name;
-      const meta = [type, status].filter(Boolean).join(', ');
-      const header = meta ? `${i.key}: ${summary} (${meta})` : `${i.key}: ${summary}`;
-
-      const desc = extractTextFromADF(i.fields?.description).trim();
-      if (!desc) return header;
-      const trimmed = desc.length > MAX_DESC_PER_CHILD
-        ? desc.slice(0, MAX_DESC_PER_CHILD) + '… [truncated]'
-        : desc;
-      return `${header}\n${trimmed}`;
-    })
-    .filter(Boolean);
+  return [...byKey.values()];
 }
 
 // Extract Jira site origin from a Jira URL
@@ -136,7 +118,7 @@ async function fetchJiraIssueViaAPI(
   const origin = getJiraSiteOrigin(pageUrl);
   if (!origin) return null;
 
-  const apiUrl = `${origin}/rest/api/3/issue/${issueKey}?fields=summary,issuetype,description,labels,story_points,customfield_10016,sprint,customfield_10014,comment,issuelinks,status,assignee,priority,components,subtasks`;
+  const apiUrl = `${origin}/rest/api/3/issue/${issueKey}?fields=summary,issuetype,description,labels,story_points,customfield_10016,sprint,customfield_10014,comment,issuelinks,status,assignee,priority,components,subtasks,parent`;
 
   const resp = await fetch(apiUrl, {
     credentials: 'include', // use existing Jira auth cookie
@@ -154,11 +136,12 @@ interface JiraAPIResponse {
   fields: {
     summary?: string;
     issuetype?: { name?: string };
-    description?: { content?: Array<{ content?: Array<{ text?: string }> }> } | string;
+    description?: ADF;
     labels?: string[];
     story_points?: number;
     customfield_10016?: number; // story points (Jira Cloud)
     customfield_10014?: string; // epic link (Jira Cloud)
+    parent?: { key?: string };  // modern parent / Epic link
     sprint?: { name?: string };
     status?: { name?: string };
     assignee?: { displayName?: string };
@@ -166,7 +149,7 @@ interface JiraAPIResponse {
     components?: Array<{ name?: string }>;
     subtasks?: Array<{ key?: string; fields?: { summary?: string } }>;
     comment?: {
-      comments?: Array<{ body?: { content?: Array<{ content?: Array<{ text?: string }> }> } | string }>;
+      comments?: Array<{ body?: ADF }>;
     };
     issuelinks?: Array<{
       inwardIssue?: { key?: string; fields?: { summary?: string } };
@@ -175,20 +158,6 @@ interface JiraAPIResponse {
   };
 }
 
-function extractTextFromADF(adf: { content?: Array<{ content?: Array<{ text?: string }> }> } | string | undefined): string {
-  if (!adf) return '';
-  if (typeof adf === 'string') return adf;
-  // Atlassian Document Format — extract text nodes recursively
-  const texts: string[] = [];
-  function walk(node: unknown): void {
-    if (!node || typeof node !== 'object') return;
-    const n = node as Record<string, unknown>;
-    if (typeof n.text === 'string') texts.push(n.text);
-    if (Array.isArray(n.content)) n.content.forEach(walk);
-  }
-  walk(adf);
-  return texts.join('\n');
-}
 
 function parseJiraAPIResponse(
   data: JiraAPIResponse,
@@ -236,6 +205,8 @@ function parseJiraAPIResponse(
     storyPoints: f.customfield_10016 ?? f.story_points,
     sprint: f.sprint?.name,
     epicLink: f.customfield_10014,
+    // Prefer the modern parent field; fall back to the legacy Epic-link key.
+    parentKey: f.parent?.key ?? f.customfield_10014,
     comments,
     linkedIssues,
     url: pageUrl,
@@ -270,5 +241,9 @@ function mergeContexts(
     priority: api.priority,
     components: api.components,
     subtasks: api.subtasks,
+    parentKey: api.parentKey,
+    parentIssue: api.parentIssue,
+    confluencePages: api.confluencePages,
+    remoteLinks: api.remoteLinks,
   };
 }

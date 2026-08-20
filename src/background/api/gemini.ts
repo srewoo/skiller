@@ -1,6 +1,13 @@
 import type { AppSettings } from '../../shared/types';
 import type { SkillType } from '../../shared/types';
 import { withRetry, RateLimitError } from './retry';
+import { withDeadline, createStreamDeadline } from './deadline';
+import {
+  assertProducedContent,
+  errorInEvent,
+  StreamPayloadError,
+  type StreamResult,
+} from './stream-diagnostics';
 
 export async function callGemini(
   settings: AppSettings,
@@ -21,7 +28,8 @@ export async function callGemini(
             temperature: 0.3,
           },
         }),
-        signal: signal ?? AbortSignal.timeout(60_000),
+        // Caller signal AND a deadline — see deadline.ts.
+        signal: withDeadline(signal),
       }
     );
 
@@ -48,10 +56,12 @@ export async function streamGemini(
   filename: string,
   signal?: AbortSignal,
   depth: 'Shallow' | 'Standard' | 'Deep' = 'Standard'
-): Promise<{ inputTokens: number; outputTokens: number }> {
+): Promise<StreamResult> {
   const maxTokensByDepth = { Shallow: 4096, Standard: 8192, Deep: 16384 };
 
   return withRetry('gemini', async () => {
+    // Idle deadline — see anthropic.ts.
+    const deadline = createStreamDeadline(signal);
     const resp = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${settings.model}:streamGenerateContent?alt=sse&key=${settings.geminiApiKey}`,
       {
@@ -64,7 +74,7 @@ export async function streamGemini(
             temperature: 0.3,
           },
         }),
-        signal,
+        signal: deadline.signal,
       }
     );
 
@@ -84,10 +94,15 @@ export async function streamGemini(
     let buffer = '';
     let inputTokens = 0;
     let outputTokens = 0;
+    let contentChunks = 0;
+    let content = '';
+    let events = 0;
+    let finishReason: string | undefined;
 
     try {
       while (true) {
         const { done, value } = await reader.read();
+        deadline.touch();
         if (done) break;
 
         buffer += decoder.decode(value, { stream: true });
@@ -101,12 +116,26 @@ export async function streamGemini(
 
           try {
             const event = JSON.parse(data) as {
-              candidates?: Array<{ content: { parts: Array<{ text: string }> } }>;
+              candidates?: Array<{
+                content?: { parts?: Array<{ text?: string }> };
+                finishReason?: string;
+              }>;
               usageMetadata?: {
                 promptTokenCount: number;
                 candidatesTokenCount: number;
               };
             };
+            events++;
+
+            const streamError = errorInEvent(event);
+            if (streamError) throw new StreamPayloadError(streamError);
+
+            // Gemini 2.5 counts thinking tokens against maxOutputTokens, so
+            // MAX_TOKENS with no text is the same failure mode as OpenAI's
+            // reasoning models.
+            if (event.candidates?.[0]?.finishReason) {
+              finishReason = event.candidates[0].finishReason;
+            }
 
             if (event.usageMetadata) {
               inputTokens = event.usageMetadata.promptTokenCount;
@@ -115,21 +144,26 @@ export async function streamGemini(
 
             const chunk = event.candidates?.[0]?.content?.parts?.[0]?.text;
             if (chunk) {
+              contentChunks++;
+              content += chunk;
               chrome.runtime.sendMessage({
                 type: 'SKILL_STREAM_CHUNK',
                 payload: { skill: skillType, filename, chunk, reset: false },
               });
             }
-          } catch {
-            // Skip malformed SSE events
+          } catch (parseErr: unknown) {
+            if (parseErr instanceof StreamPayloadError) throw parseErr;
           }
         }
       }
     } finally {
+      deadline.dispose();
       reader.releaseLock();
     }
 
-    return { inputTokens, outputTokens };
+    assertProducedContent({ contentChunks, finishReason, inputTokens, outputTokens, events });
+
+    return { inputTokens, outputTokens, content };
   }, signal);
 }
 

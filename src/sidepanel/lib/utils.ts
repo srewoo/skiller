@@ -18,15 +18,21 @@ export function formatDate(iso: string): string {
 }
 
 export function slugify(str: string): string {
-  return str
+  return String(str ?? '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
 }
 
+/**
+ * Defensive by design: this renders values that originated in a DOM scrape or a
+ * REST payload, where the declared `string` type is an assertion rather than a
+ * guarantee. normalizeStory() is the primary fix; this is the backstop.
+ */
 export function truncate(str: string, maxLen: number): string {
-  if (str.length <= maxLen) return str;
-  return str.slice(0, maxLen - 1) + '…';
+  const s = typeof str === 'string' ? str : String(str ?? '');
+  if (s.length <= maxLen) return s;
+  return s.slice(0, maxLen - 1) + '…';
 }
 
 export function estimateTokens(text: string): number {

@@ -84,7 +84,7 @@ interface GitHubPR {
   merged: boolean;
   labels: Array<{ name: string }>;
   assignee: { login: string } | null;
-  requested_reviewers: Array<{ login: string }>;
+  requested_reviewers?: Array<{ login: string }> | null;
   milestone: { title: string } | null;
   base: { ref: string; repo: { default_branch: string } };
   head: { ref: string };
@@ -150,7 +150,7 @@ async function enrichPR(
     result.description = prData.body ?? '';
     result.labels = prData.labels.map((l) => l.name);
     result.assignee = prData.assignee?.login;
-    result.reviewers = prData.requested_reviewers.map((r) => r.login);
+    result.reviewers = (prData.requested_reviewers ?? []).map((r) => r.login);
     result.milestone = prData.milestone?.title;
     result.baseBranch = prData.base.ref;
     result.headBranch = prData.head.ref;
@@ -495,6 +495,22 @@ function mergeContexts(
 }
 
 // ─── Public Handler ─────────────────────────────────────────────────────────
+
+/**
+ * Fetch PR context from a URL alone — no tab, no content script.
+ *
+ * `handleGetGitHubContext` starts from a tabId and a DOM scrape, so it cannot
+ * serve a link that is merely referenced on a Jira issue. This is the API-only
+ * path for that case.
+ */
+export async function fetchGitHubPrByUrl(
+  url: string,
+  pat?: string | null
+): Promise<Partial<JiraStoryContext> | null> {
+  const parsed = parseGitHubUrl(url);
+  if (!parsed || parsed.pageType !== 'pr' || !parsed.number) return null;
+  return enrichPR(parsed.owner, parsed.repo, parsed.number, pat ?? null);
+}
 
 export async function handleGetGitHubContext(
   payload: { tabId: number },

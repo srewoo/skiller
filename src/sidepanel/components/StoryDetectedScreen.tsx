@@ -172,20 +172,34 @@ export default function StoryDetectedScreen({
           <Toggle
             label="Include related items"
             description={(() => {
-              // Combine all "related" buckets: classic linked issues (relates-to,
-              // blocks, duplicates, ...) + subtasks + child work items (Epic
-              // children / parent links — merged into subtasks by the handler).
+              // Every "related" bucket the toggle gates: linked issues, the
+              // parent/Epic, subtasks + child work items, Confluence pages, and
+              // other remote links (PRs, designs) named but not fetched.
               const linked = story.linkedIssues?.length ?? 0;
               const children = story.subtasks?.length ?? 0;
-              const total = linked + children;
+              const parent = story.parentIssue ? 1 : 0;
+              const pages = story.confluencePages?.length ?? 0;
+              const remote = story.remoteLinks?.length ?? 0;
+              const total = linked + children + parent + pages + remote;
               if (total === 0) return '0 found';
               const parts: string[] = [];
-              if (linked) parts.push(`${linked} linked`);
+              if (parent) parts.push('1 parent');
               if (children) parts.push(`${children} child`);
+              if (linked) parts.push(`${linked} linked`);
+              if (pages) parts.push(`${pages} Confluence`);
+              if (remote) parts.push(`${remote} link${remote === 1 ? '' : 's'}`);
               return `${total} found (${parts.join(', ')})`;
             })()}
             checked={includeLinkedIssues}
-            disabled={!(story.linkedIssues?.length || story.subtasks?.length)}
+            disabled={
+              !(
+                story.linkedIssues?.length ||
+                story.subtasks?.length ||
+                story.parentIssue ||
+                story.confluencePages?.length ||
+                story.remoteLinks?.length
+              )
+            }
             onChange={onToggleLinked}
           />
         </div>
@@ -283,41 +297,36 @@ function Toggle({
   disabled?: boolean;
   onChange: (v: boolean) => void;
 }) {
+  // The knob is positioned from an explicit `left`, never from its static
+  // position: a <button> carries UA `padding` and `text-align: center`, so an
+  // absolutely-positioned child with no `left` starts mid-track and any
+  // translate pushes it outside the pill.
+  const on = !disabled && checked;
+
   return (
-    <div
-      className={`flex items-center justify-between ${disabled ? 'opacity-40' : ''}`}
-    >
-      <div>
+    <label className={`flex items-center justify-between gap-3 ${disabled ? 'opacity-40' : 'cursor-pointer'}`}>
+      <span className="min-w-0">
         <span className="text-xs text-theme-secondary">{label}</span>
         <span className="text-[10px] text-theme-muted ml-1.5">{description}</span>
-      </div>
+      </span>
       <button
+        type="button"
         role="switch"
-        aria-checked={!disabled && checked}
+        aria-checked={on}
         aria-label={label}
         disabled={disabled}
         onClick={() => onChange(!checked)}
-        className={`relative w-8 h-[18px] rounded-full transition-colors shrink-0 ${
-          disabled
-            ? 'bg-transparent border border-dashed border-theme'
-            : checked
-              ? 'bg-indigo-600'
-              : 'bg-theme-hover'
-        } disabled:cursor-not-allowed`}
+        className={`relative shrink-0 box-border w-8 h-[18px] p-0 border-0 rounded-full transition-colors
+          focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-card)]
+          disabled:cursor-not-allowed ${on ? 'bg-indigo-600' : 'bg-theme-hover'}`}
       >
-        {/* When disabled (e.g. nothing to include), show a flat dash instead of a
-            knob — distinguishes "n/a" from "off". When enabled, knob position
-            matches the track colour. */}
-        {disabled ? (
-          <span className="absolute inset-0 flex items-center justify-center text-theme-muted text-[10px] leading-none">–</span>
-        ) : (
-          <span
-            className={`absolute top-0.5 w-[14px] h-[14px] rounded-full bg-white shadow transition-transform ${
-              checked ? 'translate-x-4' : 'translate-x-0.5'
-            }`}
-          />
-        )}
+        <span
+          aria-hidden="true"
+          className={`absolute top-0.5 h-[14px] w-[14px] rounded-full shadow transition-[left] duration-150 ${
+            on ? 'left-4 bg-white' : 'left-0.5 bg-white/70'
+          }`}
+        />
       </button>
-    </div>
+    </label>
   );
 }

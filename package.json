@@ -1,7 +1,8 @@
 {
   "name": "skiller",
-  "version": "2.1",
+  "version": "2.3",
   "private": true,
+  "description": "Turn Jira tickets into reusable test automation skills. Convert requirements into runnable automated workflows in one click.",
   "type": "module",
   "scripts": {
     "dev": "vite",

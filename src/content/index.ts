@@ -1,4 +1,5 @@
 import type { JiraStoryContext } from '../shared/types';
+import { extractAcceptanceCriteria } from '../shared/acceptance-criteria';
 
 // ─── Extract Jira Context ─────────────────────────────────────────────────────
 
@@ -42,52 +43,7 @@ function extractJiraContext(): JiraStoryContext | null {
     ) || document.querySelector<HTMLElement>('#description-val');
   const description = descEl?.textContent?.trim() ?? '';
 
-  // Extract acceptance criteria from description text — supports multiple formats
-  function extractAC(text: string): string {
-    // 1. Explicit "Acceptance Criteria" heading (most common)
-    const explicitHeading = text.match(
-      /(?:acceptance criteria|definition of done|dod|acceptance tests)[:\s]*\n([\s\S]*?)(?:\n\n(?:#{1,3} |[A-Z][a-z]+ [A-Z])|\n\*\*[A-Z]|$)/i
-    );
-    if (explicitHeading) return (explicitHeading[1] ?? explicitHeading[0]).trim();
-
-    // 2. BDD format — Given/When/Then (can appear without heading)
-    const bddBlocks = text.match(/(?:given\s[\s\S]*?when\s[\s\S]*?then\s[\s\S]*?)(?=\n\n|$)/gi);
-    if (bddBlocks) return bddBlocks.join('\n\n').trim();
-
-    // 3. Checkbox lists — [ ] or [x] items (common in Jira descriptions)
-    const checkboxLines = text.match(/^[\s]*[-*]?\s*\[[ x]\]\s*.+$/gim);
-    if (checkboxLines && checkboxLines.length >= 2) return checkboxLines.join('\n').trim();
-
-    // 4. Numbered lists after "AC:" or "Criteria:" shorthand
-    const shorthandAC = text.match(
-      /(?:ac|criteria|requirements|expected)[:\s]*\n((?:\s*\d+[.)]\s+.+\n?)+)/i
-    );
-    if (shorthandAC) return shorthandAC[1].trim();
-
-    // 5. Numbered list blocks (standalone — fallback for unstructured stories)
-    const numberedBlock = text.match(
-      /((?:^|\n)\s*\d+[.)]\s+.+(?:\n\s*(?:\d+[.)]\s+|[a-z][.)]\s+).+)*)/i
-    );
-    if (numberedBlock && numberedBlock[0].split('\n').length >= 3) {
-      return numberedBlock[0].trim();
-    }
-
-    // 6. Bullet list blocks with "should" / "must" / "shall" language
-    const requirementBullets = text.match(
-      /^[\s]*[-*]\s+.*(?:should|must|shall|can|will|needs to).+$/gim
-    );
-    if (requirementBullets && requirementBullets.length >= 2) {
-      return requirementBullets.join('\n').trim();
-    }
-
-    // 7. Table-style AC (pipe-separated)
-    const tableBlock = text.match(/(\|.+\|(?:\n\|.+\|)+)/);
-    if (tableBlock) return tableBlock[1].trim();
-
-    return '';
-  }
-
-  const acceptanceCriteria = extractAC(description);
+  const acceptanceCriteria = extractAcceptanceCriteria(description);
 
   // Labels
   const labelEls = document.querySelectorAll<HTMLElement>(

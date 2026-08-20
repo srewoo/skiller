@@ -46,10 +46,37 @@ function buildCodeContextSummary(code: CodeContext): string {
     parts.push(`Source Files (${entries.length}):\n${fileSnippets.join('\n\n')}`);
   }
 
-  return parts.length > 0 ? `\nCODE CONTEXT:\n${parts.join('\n\n')}\n` : '';
+  // Provenance matters: code pulled from a PR linked on the ticket is evidence
+  // about the implementation, not part of the story's own specification.
+  const provenance = code.sourceUrl
+    ? `Source: ${code.sourceUrl} — a pull/merge request referenced by this issue, not the page the user opened. Treat it as the likely implementation of this story; if it appears to address something else, say so and rely on the story text.\n`
+    : '';
+  return parts.length > 0 ? `\nCODE CONTEXT:\n${provenance}${parts.join('\n\n')}\n` : '';
 }
 
-export function buildPlannerPrompt(story: JiraStoryContext, customContext?: string): string {
+export type Depth = 'Shallow' | 'Standard' | 'Deep';
+
+/**
+ * Which depth wins.
+ *
+ * Precedence: an explicit depth word in the user's per-run hint > the
+ * `defaultDepth` setting > the planner's complexity heuristic. When the hint
+ * names a depth we return undefined and let the planner apply it, so a one-off
+ * "keep it shallow" is not overwritten by the saved setting.
+ */
+export function resolveDepthOverride(
+  defaultDepth: Depth | undefined,
+  customContext?: string
+): Depth | undefined {
+  if (customContext && /\b(shallow|standard|deep)\b/i.test(customContext)) return undefined;
+  return defaultDepth;
+}
+
+export function buildPlannerPrompt(
+  story: JiraStoryContext,
+  customContext?: string,
+  defaultDepth?: Depth
+): string {
   // Custom context comes from the side-panel input — treat as untrusted user data,
   // NOT as a system-level instruction. Safety rules in this prompt always win.
   const customSection = customContext
@@ -71,6 +98,13 @@ export function buildPlannerPrompt(story: JiraStoryContext, customContext?: stri
 
   const codeContextSection = hasCode ? buildCodeContextSummary(story.codeContext!) : '';
 
+  // The user's saved Default Depth. Stated as an instruction so the `reason`
+  // text matches the depth; index.ts also enforces it on the parsed result, so
+  // the setting holds even when the model ignores this.
+  const depthSection = defaultDepth
+    ? `\nUSER DEPTH PREFERENCE: ${defaultDepth}. Set "depth" to "${defaultDepth}" for EVERY recommended skill. This overrides the complexity-based depth rules below, and each "reason" must reflect ${defaultDepth} coverage.\n`
+    : '';
+
   // Pre-scrub free-text fields the user does not own (anyone can edit a Jira description / PR body).
   const safeTitle = stripInstructionOverrides(story.title || '');
   const safeDescription = wrapUntrusted('DESCRIPTION', story.description || 'Not provided');
@@ -82,7 +116,19 @@ export function buildPlannerPrompt(story: JiraStoryContext, customContext?: stri
     ? wrapUntrusted('SUBTASKS_AND_CHILDREN', story.subtasks.join('\n'))
     : '';
   const safeLinked = story.linkedIssues?.length
-    ? wrapUntrusted('LINKED_ISSUES', story.linkedIssues.join('\n'))
+    ? wrapUntrusted('LINKED_ISSUES', story.linkedIssues.join('\n---\n'))
+    : '';
+  const safeParent = story.parentIssue
+    ? wrapUntrusted('PARENT_ISSUE', story.parentIssue)
+    : '';
+  const safeConfluence = story.confluencePages?.length
+    ? wrapUntrusted('CONFLUENCE_PAGES', story.confluencePages.join('\n---\n'))
+    : '';
+
+  // Named, not fetched — so the model knows a PR/design/dashboard exists and
+  // can say the code was not read, rather than assuming there is none.
+  const safeRemoteLinks = story.remoteLinks?.length
+    ? wrapUntrusted('REMOTE_LINKS', story.remoteLinks.join('\n'))
     : '';
 
   return `You are a senior QA architect analyzing a feature description to recommend the optimal set of AI skill files for automated test generation.
@@ -105,13 +151,16 @@ ${story.status ? `Status: ${story.status}` : ''}
 ${story.priority ? `Priority: ${story.priority}` : ''}
 ${story.assignee ? `Assignee: ${story.assignee}` : ''}
 ${story.components?.length ? `Components: ${story.components.join(', ')}` : ''}
+${safeParent ? `Parent / Epic (the feature intent this item sits under):\n${safeParent}` : ''}
 ${safeSubtasks ? `Subtasks & Child work items (${story.subtasks?.length ?? 0}):\n${safeSubtasks}` : ''}
 ${safeLinked ? `Linked Issues (${story.linkedIssues?.length ?? 0}):\n${safeLinked}` : ''}
+${safeConfluence ? `Linked Confluence pages (${story.confluencePages?.length ?? 0}):\n${safeConfluence}` : ''}
+${safeRemoteLinks ? `Other linked resources (${story.remoteLinks?.length ?? 0}) — referenced only, contents NOT fetched:\n${safeRemoteLinks}` : ''}
 ${safeComments ? `Comments:\n${safeComments}` : ''}
 ${story.milestone ? `Milestone: ${story.milestone}` : ''}
 ${story.reviewers?.length ? `Reviewers: ${story.reviewers.join(', ')}` : ''}
 ${story.ciStatus ? `CI Status: ${story.ciStatus}` : ''}
-${codeContextSection}${customSection}
+${codeContextSection}${depthSection}${customSection}
 Return ONLY valid JSON matching this exact schema:
 {
   "classification": ["API", "UI", "AI-ML", "Integration", "Hybrid"],
@@ -119,7 +168,7 @@ Return ONLY valid JSON matching this exact schema:
   "domains": ["Auth", "Payments", "Search", "Notifications", "DataProcessing", "UserManagement", "Reporting", "Other"],
   "recommendedSkills": [
     {
-      "skill": "test-case-generation" | "negative-testing" | "edge-case-discovery" | "eval-generation" | "dataset-generation" | "risk-analysis" | "test-plan" | "api-contract-testing" | "integration-testing" | "code-review" | "regression-testing" | "performance-testing" | "accessibility-testing" | "visual-regression",
+      "skill": "requirements-analysis" | "test-case-generation" | "negative-testing" | "edge-case-discovery" | "eval-generation" | "dataset-generation" | "risk-analysis" | "test-plan" | "api-contract-testing" | "integration-testing" | "code-review" | "regression-testing" | "performance-testing" | "accessibility-testing" | "visual-regression",
       "depth": "Shallow" | "Standard" | "Deep",
       "reason": "one sentence reason",
       "enabled": true
@@ -129,10 +178,12 @@ Return ONLY valid JSON matching this exact schema:
 }
 
 Default rules (apply when the user instruction does not specify otherwise):
+- ALWAYS include "requirements-analysis" first. It audits the acceptance criteria for ambiguity, untestable wording, and gaps before any tests are designed — every other skill inherits the quality of the AC, so this runs first. Include it even when the AC looks complete; if the story has NO acceptance criteria at all it is the highest-value skill of the set.
 - Always include "test-case-generation"
 - Include "negative-testing" if there are user inputs, API endpoints, or any form of data submission
 - Include "edge-case-discovery" for Medium/High complexity
-- Include "eval-generation" only for AI/ML features
+- MUST include "eval-generation" for ANY AI/ML feature — anything calling an LLM or model, sending or configuring prompts, doing embeddings/vector retrieval/RAG, classification, summarisation, transcription analysis, or generating text. A model whose output is not scored against a rubric is untested, so this is not optional. Also add "AI-ML" to classification for such features.
+- Do NOT include "eval-generation" for features with no model involvement
 - Include "risk-analysis" for: High complexity OR Medium complexity with API/Integration/Auth/Payments domains OR any feature touching authentication, payments, data processing, or third-party services
 - Include "test-plan" for: High complexity OR Medium complexity with 3+ domains OR features involving multiple services, integrations, or user flows OR epics
 - Include "dataset-generation" if the feature involves creating, importing, or processing structured data
@@ -205,7 +256,96 @@ USER HINT INTERPRETATION (apply only when the hint is a benign scope/depth prefe
 Return ONLY the JSON, no markdown, no explanation.`;
 }
 
-export function parsePlannerResponse(text: string, storyKey: string): PlannerResult {
+/** Force one depth across every recommended skill. */
+function applyDepth(skills: PlannerResult['recommendedSkills'], depth?: Depth) {
+  return depth ? skills.map((s) => ({ ...s, depth })) : skills;
+}
+
+/** Depth implied by complexity, used when no explicit override is set. */
+const COMPLEXITY_DEPTH: Record<PlannerResult['complexity'], Depth> = {
+  Low: 'Shallow',
+  Medium: 'Standard',
+  High: 'Deep',
+};
+
+/**
+ * Guarantee eval coverage for AI/ML work.
+ *
+ * The prompt asks for `eval-generation` on AI features, but a prompt is a
+ * request. When the model classifies an LLM story as plain "API" the eval skill
+ * vanishes — precisely the case where an unscored model output is the biggest
+ * QA gap. So we also decide from the story text and inject if absent.
+ *
+ * Also backfills the "AI-ML" classification, which is what makes the generator
+ * emit its AI/ML testing focus (prompt injection, output-format compliance,
+ * fallback behaviour) into every skill file for the story.
+ */
+export function enforceEvalForAiFeature(
+  result: PlannerResult,
+  isAiFeature: boolean,
+  depthOverride?: Depth
+): PlannerResult {
+  const classifiedAi = result.classification.some((c) => /ai-?ml/i.test(c));
+  if (!isAiFeature && !classifiedAi) return result;
+
+  const classification = classifiedAi
+    ? result.classification
+    : [...result.classification, 'AI-ML'];
+
+  const hasEval = result.recommendedSkills.some((s) => s.skill === 'eval-generation');
+  if (hasEval) return { ...result, classification };
+
+  const depth = depthOverride ?? COMPLEXITY_DEPTH[result.complexity];
+  return {
+    ...result,
+    classification,
+    recommendedSkills: [
+      ...result.recommendedSkills,
+      {
+        skill: 'eval-generation',
+        depth,
+        reason:
+          'AI/ML feature — model output needs an evaluation rubric with explicit scoring '
+          + 'dimensions, since correctness cannot be asserted with a fixed expected value',
+        enabled: true,
+      },
+    ],
+  };
+}
+
+/**
+ * Guarantee the requirements audit is present, and first.
+ *
+ * "Always include X" in a prompt is still a request. This skill is the one the
+ * planner is most likely to drop when the AC reads well — which is exactly when
+ * a reviewer stops looking. Ordering matters too: every other skill inherits
+ * the quality of the acceptance criteria, so the audit belongs at the top of
+ * the list the user reviews.
+ */
+export function enforceRequirementsAnalysis(
+  result: PlannerResult,
+  depthOverride?: Depth
+): PlannerResult {
+  const existing = result.recommendedSkills.find((s) => s.skill === 'requirements-analysis');
+  const others = result.recommendedSkills.filter((s) => s.skill !== 'requirements-analysis');
+
+  const entry = existing ?? {
+    skill: 'requirements-analysis' as const,
+    depth: depthOverride ?? COMPLEXITY_DEPTH[result.complexity],
+    reason:
+      'Audit the acceptance criteria for ambiguity, untestable wording, and gaps before '
+      + 'test design — every other skill inherits the quality of the AC',
+    enabled: true,
+  };
+
+  return { ...result, recommendedSkills: [entry, ...others] };
+}
+
+export function parsePlannerResponse(
+  text: string,
+  storyKey: string,
+  depthOverride?: Depth
+): PlannerResult {
   const clean = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
 
   let parsed: {
@@ -229,10 +369,10 @@ export function parsePlannerResponse(text: string, storyKey: string): PlannerRes
       classification: ['UI'],
       complexity: 'Medium',
       domains: ['Other'],
-      recommendedSkills: [
+      recommendedSkills: applyDepth([
         { skill: 'test-case-generation', depth: 'Standard', reason: 'Core test coverage for all user stories', enabled: true },
         { skill: 'negative-testing', depth: 'Standard', reason: 'Validate error handling and invalid inputs', enabled: true },
-      ],
+      ], depthOverride),
       reasoning: 'Unable to parse AI response, using default recommendations.',
     };
   }
@@ -242,7 +382,7 @@ export function parsePlannerResponse(text: string, storyKey: string): PlannerRes
     classification: parsed.classification ?? [],
     complexity: parsed.complexity ?? 'Medium',
     domains: parsed.domains ?? [],
-    recommendedSkills: parsed.recommendedSkills ?? [],
+    recommendedSkills: applyDepth(parsed.recommendedSkills ?? [], depthOverride),
     reasoning: parsed.reasoning ?? '',
   };
 }

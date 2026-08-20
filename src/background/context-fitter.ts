@@ -12,10 +12,17 @@ import { estimateTokens } from '../shared/tokens';
 //   2. Repo tree (rarely changes the answer)
 //   3. CI / OpenAPI specs (kept first 2KB each)
 //   4. Diff truncated to 8KB
-//   5. Subtask/child descriptions stripped to one-line headers
-//   6. Comments dropped
-//   7. Subtasks capped at 10
-//   8. Code context dropped entirely
+//   5. Confluence page bodies truncated, then dropped
+//   6. Linked-issue descriptions stripped to one-line headers
+//   7. Subtask/child descriptions stripped to one-line headers
+//   8. Comments dropped
+//   9. Subtasks capped at 10
+//  10. Parent/Epic description stripped to its header
+//  11. Code context dropped entirely
+//
+// Related context is trimmed before the parent/Epic: a linked "relates-to"
+// issue is usually redundant, whereas the parent carries the feature intent the
+// story assumes.
 //
 // We never trim title, description, acceptance criteria, or labels — those are
 // always essential for QA test design.
@@ -36,6 +43,7 @@ const MAX_DIFF_BYTES = 8_000;
 const MAX_TREE_BYTES = 2_000;
 const MAX_SPEC_BYTES = 2_000;
 const MAX_SUBTASKS = 10;
+const MAX_CONFLUENCE_BYTES = 800;
 
 export function fitStoryToBudget(story: JiraStoryContext, budget: number): FitResult {
   const work: JiraStoryContext = JSON.parse(JSON.stringify(story));
@@ -96,7 +104,33 @@ export function fitStoryToBudget(story: JiraStoryContext, budget: number): FitRe
     if (tokens() <= budget) return done();
   }
 
-  // Step 5: Subtask descriptions → headers only (keep KEY: summary lines)
+  // Step 5: Confluence bodies — truncate, then drop. Largest and least certain
+  // of the related sources.
+  if (work.confluencePages?.length) {
+    const truncated = work.confluencePages.map((p) =>
+      p.length > MAX_CONFLUENCE_BYTES ? p.slice(0, MAX_CONFLUENCE_BYTES) + '\n… [truncated]' : p
+    );
+    if (truncated.join('').length < work.confluencePages.join('').length) {
+      work.confluencePages = truncated;
+      trimmed.push(`confluencePages: bodies capped at ${MAX_CONFLUENCE_BYTES}B`);
+      if (tokens() <= budget) return done();
+    }
+    work.confluencePages = [];
+    trimmed.push('confluencePages: dropped');
+    if (tokens() <= budget) return done();
+  }
+
+  // Step 6: Linked-issue descriptions → headers only (keep KEY: summary lines)
+  if (work.linkedIssues?.length) {
+    const stripped = work.linkedIssues.map((l) => l.split('\n')[0]);
+    if (stripped.join('').length < work.linkedIssues.join('').length) {
+      work.linkedIssues = stripped;
+      trimmed.push('linkedIssues: descriptions stripped, headers kept');
+      if (tokens() <= budget) return done();
+    }
+  }
+
+  // Step 7: Subtask descriptions → headers only (keep KEY: summary lines)
   if (work.subtasks?.length) {
     const stripped = work.subtasks.map((s) => s.split('\n')[0]);
     if (stripped.join('').length < work.subtasks.join('').length) {
@@ -106,14 +140,22 @@ export function fitStoryToBudget(story: JiraStoryContext, budget: number): FitRe
     }
   }
 
-  // Step 6: Drop comments
+  // Step 8: Drop comments
   if (work.comments?.length) {
     work.comments = [];
     trimmed.push('comments: dropped');
     if (tokens() <= budget) return done();
   }
 
-  // Step 7: Cap subtasks
+  // Step 8b: Drop remote link names. A handful of "Title — URL" lines, so this
+  // frees very little — it sits here only so the budget can always be met.
+  if (work.remoteLinks?.length) {
+    work.remoteLinks = [];
+    trimmed.push('remoteLinks: dropped');
+    if (tokens() <= budget) return done();
+  }
+
+  // Step 9: Cap subtasks
   if (work.subtasks && work.subtasks.length > MAX_SUBTASKS) {
     const dropped = work.subtasks.length - MAX_SUBTASKS;
     work.subtasks = work.subtasks.slice(0, MAX_SUBTASKS);
@@ -121,7 +163,18 @@ export function fitStoryToBudget(story: JiraStoryContext, budget: number): FitRe
     if (tokens() <= budget) return done();
   }
 
-  // Step 8: Last resort — drop the entire code-context block
+  // Step 10: Parent/Epic description → header only. Trimmed late: it is the
+  // highest-value related context for a child story.
+  if (work.parentIssue) {
+    const header = work.parentIssue.split('\n')[0];
+    if (header.length < work.parentIssue.length) {
+      work.parentIssue = header;
+      trimmed.push('parentIssue: description stripped, header kept');
+      if (tokens() <= budget) return done();
+    }
+  }
+
+  // Step 11: Last resort — drop the entire code-context block
   if (work.codeContext) {
     delete work.codeContext;
     trimmed.push('codeContext: dropped entirely');
@@ -157,6 +210,9 @@ function serialize(s: JiraStoryContext): string {
     (s.comments ?? []).join('\n'),
     (s.linkedIssues ?? []).join('\n'),
     (s.subtasks ?? []).join('\n'),
+    s.parentIssue ?? '',
+    (s.confluencePages ?? []).join('\n'),
+    (s.remoteLinks ?? []).join('\n'),
     codeStr,
   ].join('\n\n');
 }

@@ -10,6 +10,11 @@ export default defineConfig({
   ],
   build: {
     outDir: 'dist',
+    // Chrome discards a `<link rel="modulepreload" crossorigin>` for a
+    // chrome-extension:// asset as a "cross-world extension resource
+    // mismatch", then warns that the preload went unused. All assets are
+    // local to the extension, so the preload buys nothing — drop it.
+    modulePreload: false,
     rollupOptions: {
       input: {
         sidepanel: 'index.html',

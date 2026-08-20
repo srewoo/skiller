@@ -433,6 +433,16 @@ function mergeCodeContext(
 
 // Delegates extraction to the already-running content script via tab messaging.
 // Falls back to GitLab REST API v4 if DOM scraping returns incomplete data.
+/** Fetch MR context from a URL alone — see fetchGitHubPrByUrl. */
+export async function fetchGitLabMrByUrl(
+  url: string,
+  pat?: string | null
+): Promise<Partial<JiraStoryContext> | null> {
+  const info = parseGitLabUrl(url);
+  if (!info || info.type !== 'mr' || !info.number) return null;
+  return fetchMRContext(info, pat ?? null);
+}
+
 export async function handleGetGitLabContext(
   payload: { tabId: number },
   pat?: string | null

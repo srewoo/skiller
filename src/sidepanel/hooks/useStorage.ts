@@ -1,27 +1,31 @@
 import { useState, useEffect, useCallback } from 'react';
 import type { AppSettings } from '../../shared/types';
 import { DEFAULT_SETTINGS, STORAGE_KEYS } from '../../shared/constants';
-import { encryptValue, decryptValue } from '../../shared/crypto';
+import { obfuscateSecret, deobfuscateSecretOrEmpty } from '../../shared/crypto';
 
-async function decryptSettings(stored: AppSettings): Promise<AppSettings> {
+/**
+ * A secret that cannot be recovered reads as "not configured" in the UI rather
+ * than rendering a corrupt blob into the input field.
+ */
+async function revealSecrets(stored: AppSettings): Promise<AppSettings> {
   return {
     ...stored,
-    anthropicApiKey: await decryptValue(stored.anthropicApiKey),
-    openaiApiKey: await decryptValue(stored.openaiApiKey),
-    geminiApiKey: await decryptValue(stored.geminiApiKey ?? ''),
-    githubPat: await decryptValue(stored.githubPat ?? ''),
-    gitlabPat: await decryptValue(stored.gitlabPat ?? ''),
+    anthropicApiKey: await deobfuscateSecretOrEmpty(stored.anthropicApiKey),
+    openaiApiKey: await deobfuscateSecretOrEmpty(stored.openaiApiKey),
+    geminiApiKey: await deobfuscateSecretOrEmpty(stored.geminiApiKey),
+    githubPat: await deobfuscateSecretOrEmpty(stored.githubPat),
+    gitlabPat: await deobfuscateSecretOrEmpty(stored.gitlabPat),
   };
 }
 
-async function encryptSettings(settings: AppSettings): Promise<AppSettings> {
+async function hideSecrets(settings: AppSettings): Promise<AppSettings> {
   return {
     ...settings,
-    anthropicApiKey: await encryptValue(settings.anthropicApiKey),
-    openaiApiKey: await encryptValue(settings.openaiApiKey),
-    geminiApiKey: await encryptValue(settings.geminiApiKey),
-    githubPat: await encryptValue(settings.githubPat),
-    gitlabPat: await encryptValue(settings.gitlabPat),
+    anthropicApiKey: await obfuscateSecret(settings.anthropicApiKey),
+    openaiApiKey: await obfuscateSecret(settings.openaiApiKey),
+    geminiApiKey: await obfuscateSecret(settings.geminiApiKey),
+    githubPat: await obfuscateSecret(settings.githubPat),
+    gitlabPat: await obfuscateSecret(settings.gitlabPat),
   };
 }
 
@@ -39,8 +43,8 @@ export function useSettings(): {
       .then(async (result) => {
         const stored = result[STORAGE_KEYS.SETTINGS] as AppSettings | undefined;
         if (stored) {
-          const decrypted = await decryptSettings({ ...DEFAULT_SETTINGS, ...stored });
-          setSettings(decrypted);
+          const revealed = await revealSecrets({ ...DEFAULT_SETTINGS, ...stored });
+          setSettings(revealed);
         }
         setIsLoaded(true);
       })
@@ -48,8 +52,8 @@ export function useSettings(): {
   }, []);
 
   const saveSettings = useCallback(async (s: AppSettings): Promise<void> => {
-    const encrypted = await encryptSettings(s);
-    await chrome.storage.local.set({ [STORAGE_KEYS.SETTINGS]: encrypted });
+    const hidden = await hideSecrets(s);
+    await chrome.storage.local.set({ [STORAGE_KEYS.SETTINGS]: hidden });
     setSettings(s); // Keep plaintext in memory for UI
   }, []);
 

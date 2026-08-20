@@ -1,4 +1,5 @@
 import type { JiraStoryContext, ChangedFile } from '../shared/types';
+import { extractAcceptanceCriteria } from '../shared/acceptance-criteria';
 
 // ─── Page Type Detection ─────────────────────────────────────────────────────
 
@@ -89,51 +90,7 @@ function detectPageType(): GitLabPageInfo | null {
   return null;
 }
 
-// ─── Extract Acceptance Criteria ─────────────────────────────────────────────
 
-function extractAC(text: string): string {
-  // 1. Explicit "Acceptance Criteria" heading
-  const explicitHeading = text.match(
-    /(?:acceptance criteria|definition of done|dod|acceptance tests)[:\s]*\n([\s\S]*?)(?:\n\n(?:#{1,3} |[A-Z][a-z]+ [A-Z])|\n\*\*[A-Z]|$)/i
-  );
-  if (explicitHeading) return (explicitHeading[1] ?? explicitHeading[0]).trim();
-
-  // 2. BDD format — Given/When/Then
-  const bddBlocks = text.match(/(?:given\s[\s\S]*?when\s[\s\S]*?then\s[\s\S]*?)(?=\n\n|$)/gi);
-  if (bddBlocks) return bddBlocks.join('\n\n').trim();
-
-  // 3. Checkbox lists — [ ] or [x] items
-  const checkboxLines = text.match(/^[\s]*[-*]?\s*\[[ x]\]\s*.+$/gim);
-  if (checkboxLines && checkboxLines.length >= 2) return checkboxLines.join('\n').trim();
-
-  // 4. Numbered lists after "AC:" or "Criteria:" shorthand
-  const shorthandAC = text.match(
-    /(?:ac|criteria|requirements|expected)[:\s]*\n((?:\s*\d+[.)]\s+.+\n?)+)/i
-  );
-  if (shorthandAC) return shorthandAC[1].trim();
-
-  // 5. Numbered list blocks (standalone fallback)
-  const numberedBlock = text.match(
-    /((?:^|\n)\s*\d+[.)]\s+.+(?:\n\s*(?:\d+[.)]\s+|[a-z][.)]\s+).+)*)/i
-  );
-  if (numberedBlock && numberedBlock[0].split('\n').length >= 3) {
-    return numberedBlock[0].trim();
-  }
-
-  // 6. Bullet list blocks with "should" / "must" / "shall" language
-  const requirementBullets = text.match(
-    /^[\s]*[-*]\s+.*(?:should|must|shall|can|will|needs to).+$/gim
-  );
-  if (requirementBullets && requirementBullets.length >= 2) {
-    return requirementBullets.join('\n').trim();
-  }
-
-  // 7. Table-style AC (pipe-separated)
-  const tableBlock = text.match(/(\|.+\|(?:\n\|.+\|)+)/);
-  if (tableBlock) return tableBlock[1].trim();
-
-  return '';
-}
 
 // ─── MR Page Extraction ──────────────────────────────────────────────────────
 
@@ -236,7 +193,7 @@ function extractMRContext(info: GitLabPageInfo): JiraStoryContext {
     document.querySelector<HTMLElement>('[data-testid="milestone-link"]');
   const milestone = milestoneEl?.textContent?.trim();
 
-  const acceptanceCriteria = extractAC(description);
+  const acceptanceCriteria = extractAcceptanceCriteria(description);
 
   return {
     key,
@@ -318,7 +275,7 @@ function extractIssueContext(info: GitLabPageInfo): JiraStoryContext {
     document.querySelector<HTMLElement>('[data-testid="status-badge"]');
   const status = statusEl?.textContent?.trim();
 
-  const acceptanceCriteria = extractAC(description);
+  const acceptanceCriteria = extractAcceptanceCriteria(description);
 
   return {
     key,

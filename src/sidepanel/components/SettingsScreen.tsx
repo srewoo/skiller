@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from 'react';
-import type { AppSettings, ThemeMode } from '../../shared/types';
+import { useState, useEffect, useCallback, type ReactNode } from 'react';
+import type { AppSettings, ModelOption, ThemeMode } from '../../shared/types';
 import {
   ANTHROPIC_MODELS,
   OPENAI_MODELS,
@@ -7,6 +7,42 @@ import {
   DEPTH_DESCRIPTIONS,
 } from '../../shared/constants';
 import { cn } from '../lib/utils';
+import { sanitizeError } from '../../shared/sanitize';
+import { buildChatBody, repairBody } from '../../background/api/openai-params';
+import { ENDPOINT as OPENAI_CHAT_ENDPOINT } from '../../background/api/openai';
+
+/**
+ * Pull the human-readable reason out of a provider error response.
+ * All three providers nest it differently, and the raw JSON blob is not
+ * something to show a user.
+ */
+async function readProviderError(resp: Response): Promise<string> {
+  let raw = '';
+  try {
+    raw = await resp.text();
+  } catch {
+    return `Request failed with status ${resp.status}.`;
+  }
+
+  let message = '';
+  try {
+    const parsed = JSON.parse(raw) as {
+      error?: { message?: string } | string;
+      message?: string;
+    };
+    if (typeof parsed.error === 'string') message = parsed.error;
+    else message = parsed.error?.message ?? parsed.message ?? '';
+  } catch {
+    message = raw.slice(0, 200);
+  }
+
+  if (resp.status === 401) return 'Invalid API key — the provider rejected this credential.';
+  if (resp.status === 403) return message || 'Access denied. The key may lack permission for this model.';
+  if (resp.status === 404) return message || 'Model not found for this key. Pick a different model above.';
+  if (resp.status === 429) return message || 'Rate limited, or this key has no remaining quota.';
+  return message ? `${resp.status}: ${message}` : `Request failed with status ${resp.status}.`;
+}
+
 
 interface SettingsScreenProps {
   settings: AppSettings;
@@ -27,6 +63,7 @@ export default function SettingsScreen({
   const [saved, setSaved] = useState(false);
   const [testingApi, setTestingApi] = useState(false);
   const [testResult, setTestResult] = useState<'success' | 'error' | null>(null);
+  const [testError, setTestError] = useState<string | null>(null);
   const [testingGithub, setTestingGithub] = useState(false);
   const [githubResult, setGithubResult] = useState<{ ok: boolean; user?: string } | null>(null);
   const [testingGitlab, setTestingGitlab] = useState(false);
@@ -55,11 +92,64 @@ export default function SettingsScreen({
     } catch { /* ignore */ }
   };
 
-  const models = form.provider === 'anthropic'
-    ? ANTHROPIC_MODELS
-    : form.provider === 'gemini'
-      ? GEMINI_MODELS
-      : OPENAI_MODELS;
+  const builtInModels = (p: AppSettings['provider']): ModelOption[] =>
+    p === 'anthropic' ? ANTHROPIC_MODELS : p === 'gemini' ? GEMINI_MODELS : OPENAI_MODELS;
+
+  const [models, setModels] = useState<ModelOption[]>(() => builtInModels(form.provider));
+  const [modelSource, setModelSource] = useState<'api' | 'cache' | 'built-in'>('built-in');
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelsError, setModelsError] = useState<string | null>(null);
+
+  const loadModels = useCallback(
+    async (provider: AppSettings['provider'], apiKey: string, forceRefresh = false) => {
+      if (!apiKey.trim()) {
+        setModels(builtInModels(provider));
+        setModelSource('built-in');
+        setModelsError(null);
+        return;
+      }
+      setModelsLoading(true);
+      try {
+        const resp = (await chrome.runtime.sendMessage({
+          type: 'FETCH_MODELS',
+          payload: { provider, apiKey, forceRefresh },
+        })) as { success: boolean; data?: { models: ModelOption[]; source: 'api' | 'cache' | 'built-in'; error?: string } };
+
+        const data = resp?.data;
+        if (data?.models?.length) {
+          setModels(data.models);
+          setModelSource(data.source);
+          setModelsError(data.error ?? null);
+        }
+      } catch {
+        setModels(builtInModels(provider));
+        setModelSource('built-in');
+        setModelsError('Could not reach the background worker.');
+      } finally {
+        setModelsLoading(false);
+      }
+    },
+    []
+  );
+
+  // Debounced: the key is typed or pasted a character at a time, and each
+  // change would otherwise be a request.
+  useEffect(() => {
+    const key = form.provider === 'anthropic'
+      ? form.anthropicApiKey
+      : form.provider === 'gemini'
+        ? form.geminiApiKey
+        : form.openaiApiKey;
+
+    const t = setTimeout(() => { void loadModels(form.provider, key); }, 600);
+    return () => clearTimeout(t);
+  }, [form.provider, form.anthropicApiKey, form.geminiApiKey, form.openaiApiKey, loadModels]);
+
+  // Keep the saved model selectable even when a listing omits it, so opening
+  // Settings never silently switches the model a user already chose.
+  const modelOptions: ModelOption[] = models.some((m) => m.value === form.model)
+    ? models
+    : [...models, { value: form.model, label: `${form.model} (current)` }];
 
   const handleSave = async () => {
     setSaving(true);
@@ -93,6 +183,7 @@ export default function SettingsScreen({
             'Content-Type': 'application/json',
             'x-api-key': form.anthropicApiKey,
             'anthropic-version': '2023-06-01',
+            'anthropic-dangerous-direct-browser-access': 'true',
           },
           body: JSON.stringify({
             model: form.model,
@@ -113,23 +204,51 @@ export default function SettingsScreen({
           }
         );
       } else {
-        resp = await fetch('https://api.openai.com/v1/chat/completions', {
+        // Use the same body builder as generation. Hardcoding `max_tokens` here
+        // meant every reasoning model (gpt-5, o-series) failed the test with
+        // "Unsupported parameter: 'max_tokens'" while the key was perfectly
+        // valid — the request shape was wrong, not the credential.
+        const headers = {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${form.openaiApiKey}`,
+        };
+        const body = buildChatBody({ model: form.model, prompt: 'Hi', maxTokens: 16 });
+        resp = await fetch(OPENAI_CHAT_ENDPOINT, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${form.openaiApiKey}`,
-          },
-          body: JSON.stringify({
-            model: form.model,
-            max_tokens: 5,
-            messages: [{ role: 'user', content: 'Hi' }],
-          }),
+          headers,
+          body: JSON.stringify(body),
         });
+
+        // One self-heal attempt, mirroring the generation path.
+        if (!resp.ok) {
+          const errorBody = await resp.clone().text();
+          const repaired = repairBody(body, resp.status, errorBody);
+          if (repaired) {
+            resp = await fetch(OPENAI_CHAT_ENDPOINT, {
+              method: 'POST',
+              headers,
+              body: JSON.stringify(repaired),
+            });
+          }
+        }
       }
 
-      setTestResult(resp.ok ? 'success' : 'error');
-    } catch {
+      if (resp.ok) {
+        setTestResult('success');
+        setTestError(null);
+      } else {
+        // Never show a bare "Failed". The provider always says why, and hiding
+        // it turns a one-line fix into a debugging session.
+        setTestResult('error');
+        setTestError(await readProviderError(resp));
+      }
+    } catch (err: unknown) {
       setTestResult('error');
+      setTestError(
+        err instanceof TypeError
+          ? 'Could not reach the provider. Check your network or any blocking extension.'
+          : sanitizeError(err)
+      );
     } finally {
       setTestingApi(false);
     }
@@ -208,13 +327,12 @@ export default function SettingsScreen({
         <ProviderToggle
           value={form.provider}
           onChange={(p) => {
-            const newModels = p === 'anthropic'
-              ? ANTHROPIC_MODELS
-              : p === 'gemini'
-                ? GEMINI_MODELS
-                : OPENAI_MODELS;
-            setForm({ ...form, provider: p, model: newModels[0].value });
+            setForm({ ...form, provider: p, model: builtInModels(p)[0].value });
+            setModels(builtInModels(p));
+            setModelSource('built-in');
+            setModelsError(null);
             setTestResult(null);
+            setTestError(null);
           }}
         />
       </Section>
@@ -260,6 +378,11 @@ export default function SettingsScreen({
             <span className="text-[10px] text-red-500 dark:text-red-400">Failed</span>
           )}
         </div>
+        {testResult === 'error' && testError && (
+          <p className="text-[10px] text-red-500 dark:text-red-400 mt-1 leading-snug break-words">
+            {testError}
+          </p>
+        )}
 
         <p className="text-[10px] text-theme-muted mt-1.5">
           Stored locally in Chrome storage. Never sent anywhere except the AI API.
@@ -271,13 +394,34 @@ export default function SettingsScreen({
         <select
           value={form.model}
           onChange={(e) => setForm({ ...form, model: e.target.value })}
+          disabled={modelsLoading}
         >
-          {models.map((m) => (
+          {modelOptions.map((m) => (
             <option key={m.value} value={m.value}>
               {m.label}
             </option>
           ))}
         </select>
+
+        <div className="flex items-center gap-2 mt-1.5">
+          <span className="text-[10px] text-theme-muted">
+            {modelsLoading
+              ? 'Loading models…'
+              : modelSource === 'built-in'
+                ? `Built-in list — add a valid key to load ${form.provider}'s live models`
+                : `${models.length} models from your ${form.provider} key${modelSource === 'cache' ? ' (cached)' : ''}`}
+          </span>
+          <button
+            onClick={() => void loadModels(form.provider, activeKeyValue, true)}
+            disabled={!activeKeyValue || modelsLoading}
+            className="text-[10px] px-2 py-0.5 rounded border border-theme text-theme-muted hover:text-theme-primary hover:border-theme-hover disabled:opacity-40 transition-colors"
+          >
+            Refresh
+          </button>
+        </div>
+        {modelsError && (
+          <p className="text-[10px] text-amber-500 dark:text-amber-400 mt-1">{modelsError}</p>
+        )}
       </Section>
 
       {/* Section: GitHub PAT */}

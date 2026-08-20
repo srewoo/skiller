@@ -1,6 +1,7 @@
 import type { SkillType, AppSettings } from './types';
 
 export const SKILL_LABELS: Record<SkillType, string> = {
+  'requirements-analysis': 'Requirements Analysis',
   'test-case-generation': 'Test Cases',
   'negative-testing': 'Negative Testing',
   'edge-case-discovery': 'Edge Cases',
@@ -18,6 +19,7 @@ export const SKILL_LABELS: Record<SkillType, string> = {
 };
 
 export const SKILL_DESCRIPTIONS: Record<SkillType, string> = {
+  'requirements-analysis': 'AC completeness, testability, ambiguity and gaps',
   'test-case-generation': 'Structured positive test cases covering AC',
   'negative-testing': 'Invalid inputs, error states, boundary violations',
   'edge-case-discovery': 'Corner cases, race conditions, extreme values',
@@ -35,6 +37,7 @@ export const SKILL_DESCRIPTIONS: Record<SkillType, string> = {
 };
 
 export const SKILL_ICONS: Record<SkillType, string> = {
+  'requirements-analysis': '◇',
   'test-case-generation': '✓',
   'negative-testing': '✗',
   'edge-case-discovery': '◎',
@@ -85,6 +88,29 @@ export const GEMINI_MODELS = [
   { value: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
   { value: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash' },
 ];
+
+/**
+ * Category emitted in generated SKILL.md frontmatter and used by the validator
+ * to pick category-specific quality checks. Single source of truth: the
+ * generator writes it, the validator reads it — they must not drift.
+ */
+export const SKILL_CATEGORY: Record<SkillType, string> = {
+  'requirements-analysis': 'requirements',
+  'test-case-generation': 'testing',
+  'negative-testing': 'testing',
+  'edge-case-discovery': 'testing',
+  'eval-generation': 'evaluation',
+  'dataset-generation': 'data',
+  'risk-analysis': 'analysis',
+  'test-plan': 'other',
+  'api-contract-testing': 'api-contract',
+  'integration-testing': 'integration',
+  'code-review': 'code-review',
+  'regression-testing': 'testing',
+  'performance-testing': 'performance',
+  'accessibility-testing': 'accessibility',
+  'visual-regression': 'visual',
+};
 
 export const DEPTH_DESCRIPTIONS = {
   Shallow: 'Quick overview, 5–10 test cases',

@@ -331,3 +331,32 @@ describe('reducer — unknown action', () => {
     expect(next).toBe(state);
   });
 });
+
+// Regression: SET_SCREEN clears `error`, so dispatching SET_ERROR then
+// SET_SCREEN wiped the message in the same batch that navigated away from it —
+// every planner failure looked like "spinner, then back to the story screen".
+describe('SET_ERROR reports and navigates atomically', () => {
+  it('keeps the error when it also changes screen', () => {
+    const state = reducer({ ...initialState, screen: 'planning' }, {
+      type: 'SET_ERROR',
+      error: 'Invalid API key',
+      screen: 'story-detected',
+    });
+    expect(state.screen).toBe('story-detected');
+    expect(state.error).toBe('Invalid API key');
+  });
+
+  it('leaves the screen alone when none is given', () => {
+    const state = reducer({ ...initialState, screen: 'results' }, {
+      type: 'SET_ERROR',
+      error: 'Push failed',
+    });
+    expect(state.screen).toBe('results');
+    expect(state.error).toBe('Push failed');
+  });
+
+  it('is wiped by an explicit later navigation', () => {
+    const errored = reducer(initialState, { type: 'SET_ERROR', error: 'boom', screen: 'story-detected' });
+    expect(reducer(errored, { type: 'SET_SCREEN', screen: 'idle' }).error).toBeUndefined();
+  });
+});

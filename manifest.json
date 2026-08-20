@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "skiller",
-  "version": "2.1",
-  "description": "Generate Agent-Ready QA Skill Files from Jira, GitHub, and GitLab",
+  "name": "Skiller - Jira to Test Automation",
+  "version": "2.3",
+  "description": "Turn Jira tickets into reusable test automation skills. Convert requirements into runnable automated workflows in one click.",
   "permissions": [
     "activeTab",
     "storage",

@@ -19,6 +19,12 @@ export interface ChangedFile {
 }
 
 export interface CodeContext {
+  /**
+   * Where this code came from when it was not the page the user was on — a PR/MR
+   * link found on a Jira issue. Surfaced to the user and to the model so a diff
+   * is never mistaken for the story's own content.
+   */
+  sourceUrl?: string;
   diff?: string;
   changedFiles?: ChangedFile[];
   fileContents?: Record<string, string>;
@@ -48,6 +54,17 @@ export interface JiraStoryContext {
   storyPoints?: number;
   sprint?: string;
   epicLink?: string;
+  /** Key of the parent/Epic, used to fetch it. Not rendered directly. */
+  parentKey?: string;
+  /** Parent/Epic summary + description — the feature intent a child assumes. */
+  parentIssue?: string;
+  /** Confluence pages attached to the issue as remote links. */
+  confluencePages?: string[];
+  /**
+   * Other remote links on the issue (PRs, MRs, designs, dashboards) as
+   * "Title — URL". Named, not fetched.
+   */
+  remoteLinks?: string[];
   comments?: string[];
   linkedIssues?: string[];
   assignee?: string;
@@ -87,6 +104,8 @@ export interface SkillRecommendation {
 // ── Skill Types ─────────────────────────────────────────────────────────────
 
 export type SkillType =
+  // Requirements quality — runs before test design
+  | 'requirements-analysis'
   // Story-based (original)
   | 'test-case-generation'
   | 'negative-testing'
@@ -156,8 +175,16 @@ export interface SkillTemplate {
 
 export type ThemeMode = 'dark' | 'light' | 'system';
 
+export type Provider = 'anthropic' | 'openai' | 'gemini';
+
+/** One entry in the model dropdown. */
+export interface ModelOption {
+  value: string;
+  label: string;
+}
+
 export interface AppSettings {
-  provider: 'anthropic' | 'openai' | 'gemini';
+  provider: Provider;
   anthropicApiKey: string;
   openaiApiKey: string;
   geminiApiKey: string;
@@ -227,9 +254,36 @@ export type MessageType =
   | 'REPO_SYNC'
   | 'REPO_SYNC_RESULT'
   | 'ERROR'
-  | 'GET_PAGE_CONTEXT';
+  | 'GET_PAGE_CONTEXT'
+  | 'FETCH_MODELS'
+  | 'GET_TELEMETRY'
+  | 'CLEAR_TELEMETRY'
+  | 'CANCEL_PLANNER'
+  | 'CANCEL_GENERATION';
 
 export interface ChromeMessage {
   type: MessageType;
   payload?: unknown;
+}
+
+// ─── Repo sync ───────────────────────────────────────────────────────────────
+
+export interface RepoSyncFile {
+  path: string;
+  content: string;
+}
+
+export interface RepoSyncPayload {
+  platform: 'github' | 'gitlab' | string;
+  repo: string;
+  branch: string;
+  files: RepoSyncFile[];
+}
+
+export interface RepoSyncResult {
+  commitUrl: string;
+  /** Files added at a path that did not previously exist. */
+  created: number;
+  /** Files overwritten at an existing path (GitLab only; GitHub trees overwrite implicitly). */
+  updated: number;
 }

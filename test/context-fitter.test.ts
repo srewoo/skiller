@@ -115,3 +115,45 @@ describe('fitStoryToBudget — big story over budget', () => {
     expect(JSON.stringify(s)).toBe(before);
   });
 });
+
+describe('fitStoryToBudget — remote links', () => {
+  const links = Array.from({ length: 10 }, (_, i) => `PR ${i} — https://github.com/acme/api/pull/${i}`);
+
+  it('counts remote links toward the token estimate', () => {
+    const without = fitStoryToBudget(makeStory({ description: 'x' }), 100_000);
+    const with_ = fitStoryToBudget(makeStory({ description: 'x', remoteLinks: links }), 100_000);
+    expect(with_.estimatedTokens).toBeGreaterThan(without.estimatedTokens);
+  });
+
+  it('keeps them when the story fits', () => {
+    const r = fitStoryToBudget(makeStory({ description: 'x', remoteLinks: links }), 100_000);
+    expect(r.story.remoteLinks).toHaveLength(10);
+    expect(r.trimmed).not.toContain('remoteLinks: dropped');
+  });
+
+  it('keeps them after Confluence bodies are dropped', () => {
+    const r = fitStoryToBudget(
+      makeStory({
+        description: 'x'.repeat(200),
+        confluencePages: [Array(40_000).fill('c').join('')],
+        remoteLinks: links,
+      }),
+      2_000
+    );
+    expect(r.trimmed.some((t) => t.startsWith('confluencePages'))).toBe(true);
+    expect(r.story.remoteLinks).toHaveLength(10);
+  });
+
+  it('drops them as a last resort under an extreme budget', () => {
+    const r = fitStoryToBudget(
+      makeStory({
+        description: 'd'.repeat(4_000),
+        comments: [Array(4_000).fill('m').join('')],
+        remoteLinks: links,
+      }),
+      60
+    );
+    expect(r.trimmed).toContain('remoteLinks: dropped');
+    expect(r.story.remoteLinks).toEqual([]);
+  });
+});

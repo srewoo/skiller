@@ -1,20 +1,40 @@
-import type { AppSettings, CustomSkillDefinition, JiraStoryContext, SkillRecommendation } from '../shared/types';
+import type {
+  AppSettings,
+  CustomSkillDefinition,
+  JiraStoryContext,
+  ModelOption,
+  Provider,
+  RepoSyncPayload,
+  RepoSyncResult,
+  SkillRecommendation,
+} from '../shared/types';
 import { DEFAULT_SETTINGS, STORAGE_KEYS } from '../shared/constants';
 import { callAnthropic, streamAnthropic } from './api/anthropic';
 import { callOpenAI, streamOpenAI } from './api/openai';
 import { callGemini, streamGemini } from './api/gemini';
-import { buildPlannerPrompt, parsePlannerResponse } from './prompts/planner';
+import { fetchModels, builtInModels } from './api/models';
+import {
+  buildPlannerPrompt,
+  parsePlannerResponse,
+  resolveDepthOverride,
+  enforceEvalForAiFeature,
+  enforceRequirementsAnalysis,
+} from './prompts/planner';
+import { detectAiFeature } from '../shared/ai-feature';
 import { buildSkillPrompt } from './prompts/skill-generator';
 import { buildRepairPrompt } from './prompts/repair';
 import { handleGetPageContext } from './handlers/jira';
 import { handleGetGitHubContext } from './handlers/github';
 import { handleGetGitLabContext } from './handlers/gitlab';
+import { pushSkillFiles } from './handlers/repo-sync';
 import { validateSkillFile } from './validation';
-import { decryptValue } from '../shared/crypto';
+import { deobfuscateSecretOrEmpty } from '../shared/crypto';
 import { sanitizeError } from '../shared/sanitize';
 import { logEvent, getTelemetry, clearTelemetry, aggregate } from './telemetry';
 import { fitStoryToBudget } from './context-fitter';
 import { getInputBudget } from '../shared/tokens';
+import type { StreamResult } from './api/stream-diagnostics';
+import { normalizeStory } from '../shared/normalize';
 
 const PLANNER_MAX_OUT = 2_048;
 const DEPTH_MAX_OUT: Record<'Shallow' | 'Standard' | 'Deep', number> = {
@@ -96,13 +116,15 @@ async function getSettings(): Promise<AppSettings> {
   const result = await chrome.storage.local.get(STORAGE_KEYS.SETTINGS);
   const stored = { ...DEFAULT_SETTINGS, ...(result[STORAGE_KEYS.SETTINGS] as AppSettings | undefined) };
   // Decrypt API keys that were encrypted by the settings UI
+  // An unrecoverable secret resolves to '' so the caller reports "API key not
+  // configured" instead of sending a corrupt blob to the provider.
   return {
     ...stored,
-    anthropicApiKey: await decryptValue(stored.anthropicApiKey),
-    openaiApiKey: await decryptValue(stored.openaiApiKey),
-    geminiApiKey: await decryptValue(stored.geminiApiKey ?? ''),
-    githubPat: await decryptValue(stored.githubPat ?? ''),
-    gitlabPat: await decryptValue(stored.gitlabPat ?? ''),
+    anthropicApiKey: await deobfuscateSecretOrEmpty(stored.anthropicApiKey),
+    openaiApiKey: await deobfuscateSecretOrEmpty(stored.openaiApiKey),
+    geminiApiKey: await deobfuscateSecretOrEmpty(stored.geminiApiKey),
+    githubPat: await deobfuscateSecretOrEmpty(stored.githubPat),
+    gitlabPat: await deobfuscateSecretOrEmpty(stored.gitlabPat),
   };
 }
 
@@ -121,7 +143,7 @@ async function streamLLM(
   filename: string,
   signal?: AbortSignal,
   depth: 'Shallow' | 'Standard' | 'Deep' = 'Standard'
-): Promise<{ inputTokens: number; outputTokens: number }> {
+): Promise<StreamResult> {
   const st = skillType as import('../shared/types').SkillType;
   if (settings.provider === 'anthropic') return streamAnthropic(settings, prompt, st, filename, signal, depth);
   if (settings.provider === 'gemini') return streamGemini(settings, prompt, st, filename, signal, depth);
@@ -156,10 +178,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           ? handleGetGitHubContext(p, s.githubPat || null)
           : platform === 'gitlab'
             ? handleGetGitLabContext(p, s.gitlabPat || null)
-            : handleGetPageContext(p);
+            : handleGetPageContext(p, { githubPat: s.githubPat || null, gitlabPat: s.gitlabPat || null });
 
         handler
-          .then((ctx) => sendResponse({ success: true, data: ctx }))
+          // Normalise before it reaches the UI: scraped/REST fields are not
+          // guaranteed to match their declared types.
+          .then((ctx) => sendResponse({ success: true, data: normalizeStory(ctx) }))
           .catch((err: unknown) => {
             void logEvent({ level: 'error', event: 'context.fetch_failed', message: sanitizeError(err) });
             sendResponse({ success: false, error: sanitizeError(err) });
@@ -196,13 +220,29 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       return true;
 
     case 'REPO_SYNC':
-      handleRepoSync(payload as { platform: string; repo: string; branch: string; files: Array<{ path: string; content: string }> })
+      handleRepoSync(payload as RepoSyncPayload)
         .then((result) => sendResponse({ success: true, data: result }))
         .catch((err: unknown) => {
           void logEvent({ level: 'error', event: 'repo_sync.failed', message: sanitizeError(err) });
           sendResponse({ success: false, error: sanitizeError(err) });
         });
       return true;
+
+    case 'FETCH_MODELS': {
+      const p = payload as { provider: Provider; apiKey?: string; forceRefresh?: boolean };
+      // The key may still be unsaved in the settings form, so it is passed in
+      // rather than read from storage. Falls back to the saved one.
+      handleFetchModels(p.provider, p.apiKey, p.forceRefresh)
+        .then((data) => sendResponse({ success: true, data }))
+        .catch((err: unknown) => {
+          void logEvent({ level: 'warn', event: 'models.fetch_failed', provider: p.provider, message: sanitizeError(err) });
+          sendResponse({
+            success: true,
+            data: { models: builtInModels(p.provider), source: 'built-in', error: sanitizeError(err) },
+          });
+        });
+      return true;
+    }
 
     case 'GET_TELEMETRY':
       getTelemetry()
@@ -253,7 +293,10 @@ async function runPlanner(payload: { story: JiraStoryContext; customContext?: st
     });
   }
 
-  const prompt = buildPlannerPrompt(fit.story, customContext);
+  // The saved Default Depth applies unless the per-run hint names one.
+  const depthOverride = resolveDepthOverride(settings.defaultDepth, customContext);
+
+  const prompt = buildPlannerPrompt(fit.story, customContext, depthOverride);
   const ctrl = createAbortController('planner');
 
   const startedAt = Date.now();
@@ -265,7 +308,11 @@ async function runPlanner(payload: { story: JiraStoryContext; customContext?: st
       provider: settings.provider,
       durationMs: Date.now() - startedAt,
     });
-    return parsePlannerResponse(responseText, story.key);
+    const parsed = parsePlannerResponse(responseText, story.key, depthOverride);
+    // Eval coverage for AI features is decided from the story, not left to the
+    // model's classification — see enforceEvalForAiFeature.
+    const withEval = enforceEvalForAiFeature(parsed, detectAiFeature(fit.story), depthOverride);
+    return enforceRequirementsAnalysis(withEval, depthOverride);
   } catch (err) {
     void logEvent({
       level: 'error',
@@ -339,6 +386,9 @@ async function generateSkills(payload: {
 
   const MAX_RETRIES = 2;
   const REPAIR_THRESHOLD = 7;
+  const STALL_MESSAGE =
+    'The provider stopped responding and the request was cut off after its deadline. '
+    + 'Retry, or lower the depth for this skill.';
 
   for (const skill of enabledSkills) {
     if (ctrl.signal.aborted) break;
@@ -394,10 +444,44 @@ async function generateSkills(payload: {
 
         const usage = await streamLLM(settings, prompt, skill.skill, filename, ctrl.signal, skill.depth);
 
+        // The provider returns the text it streamed. Reading it back out of
+        // contentBuffers meant depending on chrome.runtime.sendMessage
+        // delivering our own broadcast back to this worker before this line
+        // ran — a race that reported a perfectly good file as empty when it
+        // lost. The buffer is still kept in sync for the resume path.
+        contentBuffers.set(skill.skill, usage.content);
+
         // Strip any outer code fence the LLM may have wrapped around the file
-        const raw = contentBuffers.get(skill.skill) ?? '';
+        const raw = usage.content;
         let content = stripOuterFence(raw);
         if (content !== raw) contentBuffers.set(skill.skill, content);
+
+        // A stream that produced (almost) nothing is a failed call, not a
+        // low-quality file. Repairing it asks the model to fix an empty
+        // document, which is what left the UI showing "Score 0/10 —
+        // auto-repairing" indefinitely. Fail this skill loudly and move on.
+        const MIN_USABLE_CHARS = 200;
+        if (!ctrl.signal.aborted && content.trim().length < MIN_USABLE_CHARS) {
+          const detail = content.trim().length === 0 ? 'nothing' : `only ${content.trim().length} characters`;
+          void logEvent({
+            level: 'error',
+            event: 'generation.empty_response',
+            provider: settings.provider,
+            skill: skill.skill,
+            message: `Provider returned ${detail}`,
+          });
+          // SKILL_COMPLETE with `error` set is the existing failure channel —
+          // the reducer maps it to status 'error' and shows errorMessage.
+          chrome.runtime.sendMessage({
+            type: 'SKILL_COMPLETE',
+            payload: {
+              skill: skill.skill,
+              filename,
+              error: `The model returned ${detail} for this file — usually a provider stall or a token limit. Retry, or set a lower depth for this skill.`,
+            },
+          });
+          continue;
+        }
 
         // ── Output-truncation continuation ──────────────────────────────────
         // If the response hit max_tokens we usually see an unclosed code block
@@ -439,7 +523,7 @@ Continue now:`;
               payload: { skill: skill.skill, filename, chunk: cleaned, reset: false },
             });
           } catch (contErr: unknown) {
-            if ((contErr as Error).name === 'AbortError') { lastError = undefined; break; }
+            if ((contErr as Error).name === 'AbortError' && ctrl.signal.aborted) { lastError = undefined; break; }
             // Continuation failed — stop trying, keep what we have
             break;
           }
@@ -481,7 +565,7 @@ Continue now:`;
             }
           } catch (repairErr: unknown) {
             // Repair failed — keep original content, not a blocking error
-            if ((repairErr as Error).name === 'AbortError') { lastError = undefined; break; }
+            if ((repairErr as Error).name === 'AbortError' && ctrl.signal.aborted) { lastError = undefined; break; }
           }
         }
 
@@ -518,8 +602,47 @@ Continue now:`;
         lastError = undefined;
         break; // Success — no need to retry
       } catch (err: unknown) {
-        if ((err as Error).name === 'AbortError') { lastError = undefined; break; }
+        // An AbortError is only a user cancel when the cancel controller
+        // actually fired. Otherwise a deadline cut the request off, and
+        // treating that as a cancel would end the run in silence — which is
+        // exactly how a stalled generation looked like a hang.
+        if ((err as Error).name === 'AbortError' || (err as Error).name === 'DeadlineError') {
+          if (ctrl.signal.aborted) { lastError = undefined; break; }
+          lastError = STALL_MESSAGE;
+          void logEvent({
+            level: 'error',
+            event: 'generation.deadline_exceeded',
+            provider: settings.provider,
+            skill: skill.skill,
+            attempt,
+            message: lastError,
+          });
+          if (attempt < MAX_RETRIES) continue;
+          break;
+        }
         lastError = sanitizeError(err);
+
+        // A budget-exhausted or filtered response is deterministic — the same
+        // request will fail the same way, so retrying only wastes tokens and
+        // the user's time. Report it and move to the next skill.
+        const emptyStream = err as { name?: string; finishReason?: string };
+        if (
+          emptyStream?.name === 'EmptyStreamError'
+          && ['length', 'max_tokens', 'content_filter', 'refusal'].includes(
+            (emptyStream.finishReason ?? '').toLowerCase()
+          )
+        ) {
+          void logEvent({
+            level: 'error',
+            event: 'generation.empty_stream_terminal',
+            provider: settings.provider,
+            skill: skill.skill,
+            attempt,
+            message: lastError,
+          });
+          break;
+        }
+
         void logEvent({
           level: 'warn',
           event: 'generation.skill_attempt_failed',
@@ -565,100 +688,85 @@ Continue now:`;
 
 // ─── Repo Sync (push skill files to GitHub/GitLab) ───────────────────────────
 
-async function handleRepoSync(payload: {
-  platform: string;
-  repo: string;
-  branch: string;
-  files: Array<{ path: string; content: string }>;
-}): Promise<{ commitUrl: string }> {
+// Delegates to handlers/repo-sync.ts, which checks every response and turns
+// provider failures into actionable messages naming the missing PAT scope.
+
+async function handleRepoSync(payload: RepoSyncPayload): Promise<RepoSyncResult> {
   const settings = await getSettings();
-  const { platform, repo, branch, files } = payload;
+  return pushSkillFiles(payload, {
+    githubPat: settings.githubPat,
+    gitlabPat: settings.gitlabPat,
+  });
+}
 
-  if (platform === 'github') {
-    const pat = settings.githubPat;
-    if (!pat) throw new Error('GitHub PAT not configured. Add it in Settings.');
+// ─── Model discovery ─────────────────────────────────────────────────────────
 
-    // Get latest commit SHA for the branch
-    const refResp = await fetch(`https://api.github.com/repos/${repo}/git/ref/heads/${branch}`, {
-      headers: { Authorization: `Bearer ${pat}`, Accept: 'application/vnd.github+json' },
-    });
-    if (!refResp.ok) throw new Error(`GitHub API error: ${refResp.status}`);
-    const refData = await refResp.json() as { object: { sha: string } };
-    const latestSha = refData.object.sha;
+const MODEL_CACHE_KEY = 'skiller_model_cache';
+const MODEL_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
-    // Get the tree of the latest commit
-    const commitResp = await fetch(`https://api.github.com/repos/${repo}/git/commits/${latestSha}`, {
-      headers: { Authorization: `Bearer ${pat}`, Accept: 'application/vnd.github+json' },
-    });
-    const commitData = await commitResp.json() as { tree: { sha: string } };
+interface ModelCacheEntry {
+  models: ModelOption[];
+  fetchedAt: number;
+  /** Distinguishes cache entries per key without storing the key itself. */
+  keyFingerprint: string;
+}
 
-    // Create blobs for each file
-    const treeItems = [];
-    for (const file of files) {
-      const blobResp = await fetch(`https://api.github.com/repos/${repo}/git/blobs`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${pat}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content: file.content, encoding: 'utf-8' }),
-      });
-      const blobData = await blobResp.json() as { sha: string };
-      treeItems.push({ path: file.path, mode: '100644' as const, type: 'blob' as const, sha: blobData.sha });
-    }
+export interface ModelFetchResult {
+  models: ModelOption[];
+  source: 'api' | 'cache' | 'built-in';
+  error?: string;
+}
 
-    // Create a new tree
-    const treeResp = await fetch(`https://api.github.com/repos/${repo}/git/trees`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${pat}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ base_tree: commitData.tree.sha, tree: treeItems }),
-    });
-    const treeData = await treeResp.json() as { sha: string };
+/** Last 6 chars only — enough to detect a key change, useless if leaked. */
+function fingerprint(apiKey: string): string {
+  return apiKey.slice(-6);
+}
 
-    // Create a commit
-    const newCommitResp = await fetch(`https://api.github.com/repos/${repo}/git/commits`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${pat}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        message: `chore: add skill files via skiller\n\nGenerated ${files.length} skill file(s)`,
-        tree: treeData.sha,
-        parents: [latestSha],
-      }),
-    });
-    const newCommitData = await newCommitResp.json() as { sha: string; html_url?: string };
+async function readModelCache(): Promise<Record<string, ModelCacheEntry>> {
+  try {
+    const r = await chrome.storage.local.get(MODEL_CACHE_KEY);
+    return (r[MODEL_CACHE_KEY] as Record<string, ModelCacheEntry> | undefined) ?? {};
+  } catch {
+    return {};
+  }
+}
 
-    // Update the branch ref
-    await fetch(`https://api.github.com/repos/${repo}/git/refs/heads/${branch}`, {
-      method: 'PATCH',
-      headers: { Authorization: `Bearer ${pat}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sha: newCommitData.sha }),
-    });
+async function handleFetchModels(
+  provider: Provider,
+  suppliedKey?: string,
+  forceRefresh = false
+): Promise<ModelFetchResult> {
+  const settings = await getSettings();
+  const savedKey =
+    provider === 'anthropic' ? settings.anthropicApiKey
+      : provider === 'gemini' ? settings.geminiApiKey
+        : settings.openaiApiKey;
+  const apiKey = (suppliedKey ?? '').trim() || (savedKey ?? '').trim();
 
-    return { commitUrl: newCommitData.html_url ?? `https://github.com/${repo}/commit/${newCommitData.sha}` };
+  if (!apiKey) return { models: builtInModels(provider), source: 'built-in' };
+
+  const cache = await readModelCache();
+  const cached = cache[provider];
+  const fp = fingerprint(apiKey);
+
+  if (
+    !forceRefresh &&
+    cached &&
+    cached.keyFingerprint === fp &&
+    Date.now() - cached.fetchedAt < MODEL_CACHE_TTL_MS &&
+    cached.models.length
+  ) {
+    return { models: cached.models, source: 'cache' };
   }
 
-  if (platform === 'gitlab') {
-    const pat = settings.gitlabPat;
-    if (!pat) throw new Error('GitLab PAT not configured. Add it in Settings.');
+  const models = await fetchModels(provider, apiKey);
 
-    const projectId = encodeURIComponent(repo);
-    const actions = files.map((f) => ({
-      action: 'create' as const,
-      file_path: f.path,
-      content: f.content,
-    }));
-
-    const resp = await fetch(`https://gitlab.com/api/v4/projects/${projectId}/repository/commits`, {
-      method: 'POST',
-      headers: { 'PRIVATE-TOKEN': pat, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        branch,
-        commit_message: `chore: add skill files via skiller\n\nGenerated ${files.length} skill file(s)`,
-        actions,
-      }),
+  try {
+    await chrome.storage.local.set({
+      [MODEL_CACHE_KEY]: { ...cache, [provider]: { models, fetchedAt: Date.now(), keyFingerprint: fp } },
     });
+  } catch { /* cache is best-effort */ }
 
-    if (!resp.ok) throw new Error(`GitLab API error: ${resp.status}`);
-    const data = await resp.json() as { web_url?: string; id?: string };
-    return { commitUrl: data.web_url ?? `https://gitlab.com/${repo}/-/commit/${data.id}` };
-  }
-
-  throw new Error(`Repo sync not supported for platform: ${platform}`);
+  void logEvent({ level: 'info', event: 'models.fetched', provider, message: `${models.length} models` });
+  return { models, source: 'api' };
 }

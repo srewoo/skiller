@@ -90,7 +90,7 @@ export default function PlanningScreen({ story, onCancel }: PlanningScreenProps)
       </div>
 
       <p className="text-[10px] text-theme-muted mt-8 mb-4">
-        Powered by AI — usually under 10s
+        Powered by AI — usually under 60s
       </p>
 
       <button
