@@ -204,6 +204,15 @@ FAILED: TC-NNN — [test name]
 
   'negative-testing': `## Your task
 
+### Before anything else: enumerate the documented failure modes
+Scan the INPUT CONTEXT for failure modes the team has already documented —
+state codes, error codes, error enums, empty/error screen conditions, and named
+exception types. Produce at least one test case for EVERY one you find, before
+you write a single generic abuse case. These are the failures the product
+actually defines; a negative-test file that invents its own taxonomy while
+skipping the documented one has missed its purpose. If the context documents
+none, say so explicitly in the report and proceed to generic cases.
+
 You are a security-focused QA engineer probing the system with invalid, malicious, and out-of-bounds inputs. Your goal is to confirm the application rejects all invalid inputs gracefully and never exposes internal errors, stack traces, or sensitive data.
 
 ## Steps
@@ -1388,16 +1397,29 @@ function buildCodeContextSection(codeContext: CodeContext): string {
     : '';
 }
 
-export function buildSkillPrompt(
+/**
+ * Build the `## Story Context` block.
+ *
+ * Exported because this block is now assembled IN CODE and spliced into the
+ * finished file, rather than being handed to the model with an instruction to
+ * retype it. Reproducing it cost output tokens the file needed for real
+ * content: on CTT-21761 the requirements-analysis file spent ~12,900 of its
+ * 16,384-token budget echoing context and had nothing left for findings. It
+ * also made counts drift (a header claiming 50 children above a list of 38)
+ * and made provenance a lottery — some files reproduced child summaries, some
+ * collapsed them to bare keys, so a reader could not tell where a detail came
+ * from.
+ *
+ * The <UNTRUSTED_*> wrappers are deliberately kept in the output file: the
+ * agent executing the skill should know which parts are third-party data.
+ */
+export function buildStoryContextBlock(
   story: JiraStoryContext,
-  skill: SkillRecommendation,
-  customContext: string,
   includeComments: boolean,
   includeLinkedIssues: boolean,
-  classification: string[] = []
+  customContext = ''
 ): string {
   const isStructured = story.key !== 'INPUT' && !!story.url;
-
   // All free-text fields originate outside the extension. Wrap them so the model
   // treats them as data, and pre-scrub obvious injection phrases.
   const safeTitle = stripInstructionOverrides(story.title || '');
@@ -1455,6 +1477,25 @@ export function buildSkillPrompt(
       storyContext += '\n' + codeSection;
     }
   }
+  return storyContext;
+}
+
+export function buildSkillPrompt(
+  story: JiraStoryContext,
+  skill: SkillRecommendation,
+  customContext: string,
+  includeComments: boolean,
+  includeLinkedIssues: boolean,
+  classification: string[] = []
+): string {
+  const isStructured = story.key !== 'INPUT' && !!story.url;
+
+  const storyContext = buildStoryContextBlock(
+    story,
+    includeComments,
+    includeLinkedIssues,
+    customContext
+  );
 
   const today = new Date().toISOString().split('T')[0];
   const skillName = skill.skill;
@@ -1499,18 +1540,21 @@ verifies for this specific story — not a generic description of the skill type
 
 ## Purpose
 
-Then write a story context section:
+Do NOT write a "## Story Context" section and do NOT reproduce, quote at length,
+or summarise the INPUT CONTEXT above. That section is added automatically after
+you finish. Every output token you spend restating the input is a token not spent
+on the analysis this file exists to provide. Refer to specifics from the context
+freely inside your test cases — that is required — but never transcribe the
+context itself.
 
-## Story Context
-
-${storyContext}
-
-Then produce the skill-specific instructions and test cases. Use the following structure and content as your guide — expand it with real, specific test cases derived from the actual story content above:
+Go straight from ## Purpose to the skill-specific instructions and test cases. Use the following structure and content as your guide — expand it with real, specific test cases derived from the actual story content above:
 
 ${instructions}
 
 ${buildClassificationGuidance(classification)}CRITICAL REQUIREMENTS:
 - Every test case must be grounded in the actual story content (description, AC, labels). Do NOT write generic placeholder tests.
+- Boundary tests MUST use numeric values taken from the INPUT CONTEXT (character counts, durations, size caps, retry counts, timeouts, rate limits). Quote the value and where it came from.
+- If the context refers to a limit without giving its value ("too long", "too short", "the same threshold as summary"), write the case with the value as UNKNOWN, state which document or ticket must supply it, and mark the case BLOCKED. NEVER invent a plausible number, and never write a boundary case with no value at all — an unquantified boundary test cannot pass or fail.
 - Test case IDs must be sequential (TC-001, NT-001, EC-001, etc. as appropriate for the skill type).
 - At the ${skill.depth} depth: ${DEPTH_INSTRUCTIONS[skill.depth]}
 - Write in 2nd person to the agent ("Your task is to...", "You are a...").

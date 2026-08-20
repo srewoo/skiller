@@ -370,7 +370,76 @@ export function _categoryCheckForTests(skillType: SkillType, content: string): {
  * Validates a generated SKILL.md file with rich scoring (0–10).
  * Ported from generate-skills.sh's validate_skill function.
  */
-export function validateSkillFile(content: string, skillType?: SkillType): ValidationResult {
+/**
+ * Extra checks that measure whether a file did its job, not just whether it has
+ * the right headings.
+ *
+ * Structure-only scoring let a 1,342-line requirements-analysis file score well
+ * while containing zero findings and no verdict: every required section was
+ * present, so nothing objected. These options catch that.
+ */
+export interface SubstanceOptions {
+  /**
+   * The story context the file was generated from. When supplied, the file is
+   * checked for *groundedness*: distinctive identifiers from the context must
+   * actually appear in the output. This is what catches a negative-testing file
+   * that ignores the documented error taxonomy in favour of generic abuse cases.
+   */
+  context?: string;
+  /** Depth drives how many findings a findings-style skill must produce. */
+  depth?: 'Shallow' | 'Standard' | 'Deep';
+}
+
+/**
+ * Minimum body size (the file MINUS its story-context section), by depth.
+ *
+ * Measured on the body rather than the whole file on purpose: the context block
+ * is inserted by the extension and can be very large for an epic with many
+ * children, so total length says nothing about how much analysis was produced.
+ * The CTT-21761 requirements-analysis file was 59KB — and 87% of it was context,
+ * leaving a body too thin to be useful.
+ */
+const MIN_BODY_CHARS: Record<'Shallow' | 'Standard' | 'Deep', number> = {
+  Shallow: 2_000,
+  Standard: 4_000,
+  Deep: 7_000,
+};
+
+/** Minimum findings a findings-style skill must produce, by depth. */
+const MIN_FINDINGS: Record<'Shallow' | 'Standard' | 'Deep', number> = {
+  Shallow: 3,
+  Standard: 5,
+  Deep: 8,
+};
+
+/** Skills whose entire output IS a list of findings. */
+const FINDINGS_SKILLS: Partial<Record<SkillType, RegExp>> = {
+  'requirements-analysis': /REQ-\d{3}/g,
+  'risk-analysis': /RISK-\d{3}/g,
+};
+
+/**
+ * Identifiers worth grounding on: CamelCase words, UPPER_SNAKE constants, and
+ * snake_case fields. Short/common tokens are excluded — matching "the" proves
+ * nothing.
+ */
+function distinctiveIdentifiers(text: string): string[] {
+  const found = new Set<string>();
+  for (const re of [
+    /\b[A-Z][a-z]+(?:[A-Z][a-z]+)+\b/g,   // CamelCase e.g. CallNotProcessed
+    /\b[A-Z][A-Z0-9]{2,}(?:_[A-Z0-9]+)+\b/g, // UPPER_SNAKE e.g. TRANSCRIPTION_EMPTY
+    /\b[a-z]+(?:_[a-z0-9]+){1,}\b/g,      // snake_case e.g. meeting_id
+  ]) {
+    for (const m of text.match(re) ?? []) if (m.length >= 6) found.add(m);
+  }
+  return [...found];
+}
+
+export function validateSkillFile(
+  content: string,
+  skillType?: SkillType,
+  options: SubstanceOptions = {}
+): ValidationResult {
   let score = 10.0;
   const issues: string[] = [];
   const warnings: string[] = [];
@@ -525,6 +594,72 @@ export function validateSkillFile(content: string, skillType?: SkillType): Valid
     const checker = CATEGORY_CHECKS[category];
     if (checker) {
       score -= checker(content, lower, issues, skillType);
+    }
+  }
+
+  // ── 8b. Substance: did the file actually do its job? ────────────────────
+
+  if (skillType) {
+    const findingPattern = FINDINGS_SKILLS[skillType];
+    if (findingPattern) {
+      const required = MIN_FINDINGS[options.depth ?? 'Standard'];
+      const found = new Set(content.match(findingPattern) ?? []).size;
+      if (found === 0) {
+        // A findings file with no findings is not a low-quality file, it is the
+        // wrong artifact. Weighted to fail the repair threshold on its own.
+        issues.push('substance:no_findings');
+        score -= 4;
+        warnings.push(
+          `${skillType} produced no findings at all. This file must contain numbered findings, not just a procedure.`
+        );
+      } else if (found < required) {
+        issues.push(`substance:too_few_findings:${found}/${required}`);
+        score -= 1.5;
+        warnings.push(`Only ${found} findings for ${options.depth ?? 'Standard'} depth; expected at least ${required}.`);
+      }
+    }
+  }
+
+  // Body substance — analysis produced, ignoring the inserted context block.
+  {
+    const depth = options.depth ?? 'Standard';
+    const body = content.replace(
+      /(?:^|\n)##[ \t]+Story Context[ \t]*\n[\s\S]*?(?=\n##[ \t]|$)/i,
+      '\n'
+    );
+    const required = MIN_BODY_CHARS[depth];
+    if (body.trim().length < required) {
+      issues.push(`substance:thin_body:${body.trim().length}/${required}`);
+      score -= 1.5;
+      warnings.push(
+        `Only ${body.trim().length} characters of actual content (excluding story context); `
+        + `${depth} depth expects at least ${required}.`
+      );
+    }
+  }
+
+  // Groundedness — the file must reuse the specifics it was given.
+  if (options.context) {
+    const contextIds = distinctiveIdentifiers(options.context);
+    if (contextIds.length >= 10) {
+      // Compare against the file MINUS its context section, so echoing the
+      // context cannot satisfy the check.
+      const bodyOnly = content.replace(
+        /(?:^|\n)##[ \t]+Story Context[ \t]*\n[\s\S]*?(?=\n##[ \t]|$)/i,
+        '\n'
+      );
+      const used = contextIds.filter((id) => bodyOnly.includes(id)).length;
+      const ratio = used / contextIds.length;
+      if (ratio < 0.05) {
+        issues.push(`substance:ungrounded:${used}/${contextIds.length}`);
+        score -= 2;
+        warnings.push(
+          `The file reuses almost none of the story's specific identifiers (${used} of ${contextIds.length}). It is likely generic rather than derived from this ticket.`
+        );
+      } else if (ratio < 0.15) {
+        issues.push(`substance:weakly_grounded:${used}/${contextIds.length}`);
+        score -= 0.5;
+      }
     }
   }
 

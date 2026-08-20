@@ -72,6 +72,49 @@ export function resolveDepthOverride(
   return defaultDepth;
 }
 
+/**
+ * Do the ticket and its children document interfaces, even without a diff?
+ *
+ * The old rule refused api-contract / integration / regression whenever no diff
+ * was attached. On CTT-21761 that was exactly wrong: the child stories carried
+ * GraphQL operation names, REST paths, state and error code tables, and Kafka
+ * topics, and api-contract-testing turned out to be the strongest file in the
+ * set. A documented contract is testable whether or not we can see the code
+ * that implements it.
+ *
+ * Deliberately narrow: it looks for shapes that only appear in real interface
+ * documentation, so prose about "the API" does not trip it.
+ */
+const CONTRACT_SIGNALS: RegExp[] = [
+  /\b(?:GET|POST|PUT|PATCH|DELETE)\s+\/[a-z0-9{$:_\-\/]+/i, // verb + path
+  /\/v\d+\/[a-z0-9{$:_\-\/]+/i,                            // versioned path
+  /\b(?:query|mutation)\s+\w+|\bget[A-Z]\w+\s*\(/,          // GraphQL ops
+  /\bgraphql\b|\bapollo\b/i,
+  /\b(?:kafka|rabbitmq|sqs|pubsub)\b.*\b(?:topics?|queues?)\b/i,
+  /\b(?:state|error)\s*codes?\b\s*[:\n]/i,                   // code tables
+  /\bopenapi\b|\bswagger\b/i,
+  /\bschema\b.*\b(?:request|response)\b|\b(?:request|response)\b.*\bschema\b/i,
+  /\b\w+_id\b.*\b\w+_id\b/,                                 // 2+ snake_case ids
+];
+
+/** Minimum distinct signals before we treat the context as documenting contracts. */
+const CONTRACT_SIGNAL_THRESHOLD = 2;
+
+export function hasDocumentedContracts(story: JiraStoryContext): boolean {
+  const text = [
+    story.description,
+    story.acceptanceCriteria,
+    story.parentIssue ?? '',
+    ...(story.subtasks ?? []),
+    ...(story.linkedIssues ?? []),
+    ...(story.confluencePages ?? []),
+  ]
+    .filter(Boolean)
+    .join('\n');
+  if (!text.trim()) return false;
+  return CONTRACT_SIGNALS.filter((re) => re.test(text)).length >= CONTRACT_SIGNAL_THRESHOLD;
+}
+
 export function buildPlannerPrompt(
   story: JiraStoryContext,
   customContext?: string,
@@ -97,6 +140,17 @@ export function buildPlannerPrompt(
     : 'INPUT';
 
   const codeContextSection = hasCode ? buildCodeContextSummary(story.codeContext!) : '';
+
+  // A documented contract is testable without the code that implements it.
+  const contractsDocumented = !hasCode && hasDocumentedContracts(story);
+  const contractSection = contractsDocumented
+    ? '\nDOCUMENTED CONTRACTS PRESENT: no diff is attached, but this item (or its children/linked '
+      + 'specs) documents concrete interfaces — endpoints, GraphQL operations, message topics, or '
+      + 'state/error code tables. Treat these as testable contracts: you MAY recommend '
+      + '"api-contract-testing" and "integration-testing" and should do so when the documented '
+      + 'interfaces are central to the feature. Still do NOT recommend "code-review" or '
+      + '"regression-testing" — both need the actual diff.\n'
+    : '';
 
   // The user's saved Default Depth. Stated as an instruction so the `reason`
   // text matches the depth; index.ts also enforces it on the parsed result, so
@@ -160,7 +214,7 @@ ${safeComments ? `Comments:\n${safeComments}` : ''}
 ${story.milestone ? `Milestone: ${story.milestone}` : ''}
 ${story.reviewers?.length ? `Reviewers: ${story.reviewers.join(', ')}` : ''}
 ${story.ciStatus ? `CI Status: ${story.ciStatus}` : ''}
-${codeContextSection}${depthSection}${customSection}
+${codeContextSection}${contractSection}${depthSection}${customSection}
 Return ONLY valid JSON matching this exact schema:
 {
   "classification": ["API", "UI", "AI-ML", "Integration", "Hybrid"],
@@ -195,7 +249,8 @@ CODE-AWARE SKILL RULES (apply ONLY when CODE CONTEXT is available — i.e., GitH
 - Include "integration-testing" if the diff touches database queries, HTTP clients, message queue producers/consumers, or external service integrations
 - Include "code-review" for ALL PRs/MRs — always recommend it when code context is available
 - Include "regression-testing" for ALL PRs/MRs with code changes — always recommend when changedFiles exist
-- If no code context is available, do NOT recommend api-contract-testing, integration-testing, code-review, or regression-testing
+- If no code context is available AND no documented contracts are present, do NOT recommend api-contract-testing, integration-testing, code-review, or regression-testing
+- code-review and regression-testing ALWAYS require an actual diff — documented contracts are not enough
 
 SPECIALISED SKILL RULES (apply to story-only OR code-aware inputs):
 - Include "performance-testing" when ANY of: classification includes "API" or "Integration"; description mentions latency, throughput, scale, load, traffic, peak; the feature touches search, list/feed/dashboard endpoints, batch jobs, real-time streams, or hot paths; or High complexity with API/Integration/DataProcessing domains

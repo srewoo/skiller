@@ -21,7 +21,7 @@ import {
   enforceRequirementsAnalysis,
 } from './prompts/planner';
 import { detectAiFeature } from '../shared/ai-feature';
-import { buildSkillPrompt } from './prompts/skill-generator';
+import { buildSkillPrompt, buildStoryContextBlock } from './prompts/skill-generator';
 import { buildRepairPrompt } from './prompts/repair';
 import { handleGetPageContext } from './handlers/jira';
 import { handleGetGitHubContext } from './handlers/github';
@@ -33,6 +33,7 @@ import { sanitizeError } from '../shared/sanitize';
 import { logEvent, getTelemetry, clearTelemetry, aggregate } from './telemetry';
 import { fitStoryToBudget } from './context-fitter';
 import { getInputBudget } from '../shared/tokens';
+import { insertStoryContext } from './prompts/assemble';
 import type { StreamResult } from './api/stream-diagnostics';
 import { normalizeStory } from '../shared/normalize';
 
@@ -529,7 +530,20 @@ Continue now:`;
           }
         }
 
-        let validation = validateSkillFile(content, skill.skill);
+        // ── Assemble the story context in code ─────────────────────────────
+        // The model no longer writes this section: echoing context it was
+        // already given consumed the output budget the file needed for
+        // analysis, and made counts and fidelity vary between files.
+        const contextBlock = customSkillDefs.some((c) => c.id === skill.skill)
+          ? '' // custom skills own their whole template — do not inject
+          : buildStoryContextBlock(fitStory, includeComments, includeLinkedIssues, customContext);
+        content = insertStoryContext(content, contextBlock);
+        contentBuffers.set(skill.skill, content);
+
+        let validation = validateSkillFile(content, skill.skill, {
+          context: contextBlock,
+          depth: skill.depth,
+        });
         let repaired = false;
 
         // ── Self-repair loop: if score < threshold, send back for fixing ──
@@ -543,8 +557,13 @@ Continue now:`;
             const repairPrompt = buildRepairPrompt(content, validation, skill.skill);
             const repairedContent = await callLLM(settings, repairPrompt, ctrl.signal, 8192);
 
-            const cleaned = stripOuterFence(repairedContent.trim());
-            const reValidation = validateSkillFile(cleaned, skill.skill);
+            // Repair sees the assembled file, so it may drop or duplicate the
+            // context section. insertStoryContext is idempotent — re-apply.
+            const cleaned = insertStoryContext(stripOuterFence(repairedContent.trim()), contextBlock);
+            const reValidation = validateSkillFile(cleaned, skill.skill, {
+              context: contextBlock,
+              depth: skill.depth,
+            });
 
             // Accept repair only if it improved the score
             if (reValidation.score >= validation.score) {

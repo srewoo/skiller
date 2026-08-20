@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { buildZipManifest } from '../../shared/zip-manifest';
 import type { GeneratedSkillFile, JiraStoryContext } from '../../shared/types';
 import { SKILL_LABELS } from '../../shared/constants';
 import { copyToClipboard, bytesToSize } from '../lib/utils';
@@ -68,6 +69,13 @@ export default function ResultsScreen({
       for (const file of doneFiles) {
         folder?.file(file.filename, file.content);
       }
+      // Index the bundle: 14 near-identical-looking files are hard to navigate,
+      // and nothing on the outside says which are thin. Files stay
+      // self-contained — the manifest is additive, not a replacement.
+      folder?.file(
+        'README.md',
+        buildZipManifest(story, doneFiles, new Date().toISOString().split('T')[0])
+      );
       const blob = await zip.generateAsync({ type: 'blob' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
